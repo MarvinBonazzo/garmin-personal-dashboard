@@ -1,0 +1,76 @@
+"""
+Lingua dell'interfaccia: italiano ("it") o inglese ("en").
+
+Ogni testo del programma è scritto con tr("testo italiano", "english text"):
+così le due versioni stanno una accanto all'altra e si modificano facilmente.
+
+- Nella dashboard la lingua si sceglie in alto a destra.
+- Per sync.py ed export.py da terminale vale LINGUA nel file .env (it oppure en).
+"""
+
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+_lingua = os.getenv("LINGUA", "it").strip().lower()
+if _lingua not in ("it", "en"):
+    _lingua = "it"
+
+
+def imposta(lingua):
+    global _lingua
+    _lingua = lingua if lingua in ("it", "en") else "it"
+
+
+def attuale():
+    return _lingua
+
+
+def tr(it, en):
+    """Restituisce il testo nella lingua attuale."""
+    return en if _lingua == "en" else it
+
+
+def num(x, decimali=0):
+    """Numero formattato secondo la lingua: 1.234,5 (it) oppure 1,234.5 (en)."""
+    if x is None or x != x:   # x != x vale per NaN
+        return "—"
+    testo = f"{x:,.{decimali}f}"
+    if _lingua == "it":
+        testo = testo.replace(",", "X").replace(".", ",").replace("X", ".")
+    return testo
+
+
+def data_breve(ts):
+    """30/11 (it) oppure 11/30 (en)."""
+    return ts.strftime("%m/%d") if _lingua == "en" else ts.strftime("%d/%m")
+
+
+def data_lunga(ts):
+    return ts.strftime("%m/%d/%Y") if _lingua == "en" else ts.strftime("%d/%m/%Y")
+
+
+# Traduzioni di valori che arrivano da Garmin o dal database
+TIPI_ATTIVITA = {
+    "running": ("Corsa", "Running"), "strength_training": ("Forza", "Strength"), "cycling": ("Bici", "Cycling"),
+    "indoor_cycling": ("Bici indoor", "Indoor cycling"), "lap_swimming": ("Nuoto", "Pool swim"),
+    "yoga": ("Yoga", "Yoga"), "hiking": ("Escursione", "Hiking"), "virtual_ride": ("Bici virtuale", "Virtual ride"),
+    "walking": ("Camminata", "Walking"), "trail_running": ("Trail", "Trail running"),
+    "treadmill_running": ("Tapis roulant", "Treadmill"),
+}
+STATI_HRV = {"equilibrato": ("equilibrato", "balanced"), "sbilanciato": ("sbilanciato", "unbalanced"),
+             "basso": ("basso", "low"), "molto basso": ("molto basso", "poor")}
+TIPI_ALLENAMENTO = {
+    "RECOVERY": ("recupero", "recovery"), "AEROBIC_BASE": ("base aerobica", "aerobic base"),
+    "TEMPO": ("ritmo medio", "tempo"), "LACTATE_THRESHOLD": ("soglia", "threshold"),
+    "VO2MAX": ("VO2 max", "VO2 max"), "ANAEROBIC_CAPACITY": ("anaerobico", "anaerobic"), "SPRINT": ("sprint", "sprint"),
+}
+
+
+def traduci(dizionario, valore):
+    """Traduce un valore usando uno dei dizionari qui sopra (se non lo conosce, lo lascia com'è)."""
+    if valore is None or valore != valore:
+        return valore
+    coppia = dizionario.get(valore)
+    return tr(*coppia) if coppia else valore

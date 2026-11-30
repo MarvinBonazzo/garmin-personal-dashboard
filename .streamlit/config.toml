@@ -1,0 +1,11 @@
+# Tema scuro in stile Grafana per la dashboard
+[theme]
+base = "dark"
+primaryColor = "#5794F2"
+backgroundColor = "#111217"
+secondaryBackgroundColor = "#181b1f"
+textColor = "#ccccdc"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

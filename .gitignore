@@ -1,0 +1,20 @@
+# Per sicurezza si pubblicano SOLO i file elencati qui sotto.
+# Tutto il resto (chiave API in .env, database, file .FIT, export, dati scaricati) resta sul computer.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/requirements.txt
+!/.env.example
+!/app.py
+!/sync.py
+!/db.py
+!/metrics.py
+!/riassunti.py
+!/glossario.py
+!/lingua.py
+!/export.py
+!/garmin_client.py
+!/.streamlit/
+/.streamlit/*
+!/.streamlit/config.toml

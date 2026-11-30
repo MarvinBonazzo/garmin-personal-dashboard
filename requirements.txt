@@ -1,0 +1,8 @@
+requests
+python-dotenv
+fitparse
+pandas
+numpy
+streamlit
+plotly
+openpyxl
