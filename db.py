@@ -7,12 +7,15 @@ Contiene:
   - funzioni per leggere i dati come tabelle pandas, pronte per i grafici.
 """
 
+import os
 import sqlite3
 from pathlib import Path
 
 import pandas as pd
 
-PERCORSO_DB = Path("data/garmin.db")
+# Dove sta il database. Si può cambiare con la variabile GARMIN_DB (la usa la versione web:
+# ogni visitatore ha il suo database temporaneo).
+PERCORSO_DB = Path(os.getenv("GARMIN_DB", "data/garmin.db"))
 
 SCHEMA = """
 -- Informazioni sul sync: primo giorno disponibile, ultima sincronizzazione, avanzamento...
@@ -81,11 +84,12 @@ COLONNE_TESTO = {"data", "inizio", "tipo", "nome", "tipo_allenamento", "ora_iniz
 COLONNE_AGGIUNTE = {"giornaliero": {"ore_indossato": "REAL", "ore_giornata": "REAL"}}
 
 
-def connetti():
+def connetti(percorso=None):
     """Apre il database (e lo crea con tutte le tabelle se non esiste)."""
-    PERCORSO_DB.parent.mkdir(parents=True, exist_ok=True)
+    percorso = Path(percorso or PERCORSO_DB)
+    percorso.parent.mkdir(parents=True, exist_ok=True)
     # timeout: se un altro processo sta scrivendo (es. il sync in background), aspetta invece di dare errore
-    conn = sqlite3.connect(PERCORSO_DB, timeout=60)
+    conn = sqlite3.connect(percorso, timeout=60)
     conn.executescript(SCHEMA)
     for tabella, colonne in COLONNE_AGGIUNTE.items():
         esistenti = {r[1] for r in conn.execute(f"PRAGMA table_info({tabella})")}
@@ -139,9 +143,9 @@ def tabella(conn, nome):
     return df
 
 
-def tutto():
+def tutto(percorso=None):
     """Legge tutte le tabelle e i meta in un colpo solo (usato da dashboard ed export)."""
-    conn = connetti()
+    conn = connetti(percorso)
     try:
         dati = {nome: tabella(conn, nome) for nome in CHIAVI}
         dati["meta"] = dict(conn.execute("SELECT chiave, valore FROM meta").fetchall())

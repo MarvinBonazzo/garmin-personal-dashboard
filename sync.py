@@ -33,7 +33,7 @@ from garmin_client import GarminClient, TroppeRichieste
 from lingua import tr
 
 GIORNI_DA_RISCARICARE = 3      # quanti giorni recenti riscaricare a ogni avvio
-CARTELLA_FIT = Path("data/fit")
+CARTELLA_FIT = db.PERCORSO_DB.parent / "fit"          # i file .FIT stanno accanto al database
 
 # Distanze (in giorni) provate per cercare il limite dello storico
 TENTATIVI_STORICO = [30, 90, 180, 365, 730, 1095, 1460, 1825, 2190, 2555, 2920, 3650]
@@ -45,7 +45,7 @@ BLOCCO = {"sonno": 31, "hrv": 365, "giornaliero": 365, "vo2max": 365}
 OGGI = date.today()
 
 
-FILE_BLOCCO = Path("data/sync.lock")   # esiste mentre una sincronizzazione è in corso
+FILE_BLOCCO = db.PERCORSO_DB.parent / "sync.lock"     # esiste mentre una sincronizzazione è in corso
 
 
 def progresso(conn, fase, n, totale):
@@ -74,12 +74,13 @@ def processo_attivo(pid):
         return False
 
 
-def sync_in_corso():
+def sync_in_corso(file_blocco=None):
     """True se un'altra sincronizzazione sta già girando (il suo numero di processo è nel file di blocco)."""
-    if not FILE_BLOCCO.exists():
+    file_blocco = Path(file_blocco or FILE_BLOCCO)
+    if not file_blocco.exists():
         return False
     try:
-        pid = int(FILE_BLOCCO.read_text().strip())
+        pid = int(file_blocco.read_text().strip())
     except ValueError:
         return False
     return pid != os.getpid() and processo_attivo(pid)   # se no: file vecchio di un sync interrotto

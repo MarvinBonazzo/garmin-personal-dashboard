@@ -6,25 +6,58 @@ Repository: https://github.com/MarvinBonazzo/garmin-personal-dashboard
 
 A Grafana-style dashboard for your own Garmin data, built **only** with the official
 [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).
-Open it with a double click, paste your API key, and it does the rest. Everything runs on your
-computer: your API key and your data never leave it.
+Two ways to use it: **as a website** (open a link, paste your key, nothing to install) or **as a program
+on your computer** (double click, your key and data stay on your computer).
 
 ---
 
 ## Italiano
 
 Dashboard in stile Grafana dei tuoi dati Garmin, costruita **solo** con la Garmin Connect Personal API
-ufficiale. Si apre con un doppio clic, chiede la chiave, scarica i dati e mostra la dashboard: niente terminale.
-Funziona tutto sul tuo computer: la chiave API e i dati restano lì. Interfaccia in italiano o inglese.
+ufficiale. Interfaccia in italiano o inglese. Si può usare in due modi:
 
-### Cosa serve
+| | Sito web | Programma sul computer |
+|---|---|---|
+| Cosa fai | apri un link e incolli la chiave | scarichi, doppio clic, incolli la chiave |
+| Da installare | niente (funziona anche dal telefono) | Python 3.10+ |
+| Chiave API | resta solo in memoria durante la visita | salvata solo sul tuo computer |
+| Dati | sul server del sito solo per la visita, cancellati entro 6 ore | restano sul tuo computer |
+| Ogni volta che lo apri | riscarica i dati (circa 2 minuti) | si apre subito |
+| Tempo di recupero (.FIT) | no (troppo lento per una visita) | sì |
+
+### Versione web (la più semplice)
+
+1. Apri il link del sito (in cima a questa pagina, appena pubblicato).
+2. Scegli la lingua, incolla la tua **Garmin Connect Personal API key** e premi "Collega e scarica i miei dati".
+3. Dopo circa 2 minuti si apre la dashboard. Per uscire: **Impostazioni**, **Esci e cancella i miei dati**.
+
+La chiave non viene salvata su disco: resta in memoria finché la pagina è aperta. I dati scaricati restano sul
+server solo per la visita e vengono cancellati entro 6 ore (o subito, se premi "Esci"). Il sito è ospitato da
+Streamlit Community Cloud: la chiave e i dati passano dai suoi server durante la visita. Se preferisci che non
+escano mai dal tuo computer, usa il programma qui sotto.
+
+#### Pubblicare il sito (per chi gestisce il progetto)
+
+1. Vai su https://share.streamlit.io e accedi con il tuo account GitHub.
+2. **Create app**, poi **Deploy a public app from GitHub**.
+3. Repository: `MarvinBonazzo/garmin-personal-dashboard`, branch `main`, file principale `app.py`.
+4. In **Advanced settings** scegli Python 3.12. Non servono "secrets": ogni visitatore usa la propria chiave.
+5. Scegli l'indirizzo (per esempio `garmin-dashboard`) e premi **Deploy**.
+
+Sul server di Streamlit il programma si accorge da solo di essere un sito e attiva la modalità web
+(per provarla sul computer: variabile `GARMIN_WEB=1`). Se nessuno lo usa per qualche giorno il sito "si
+addormenta": al primo accesso basta premere il pulsante per risvegliarlo.
+
+### Programma sul computer
+
+#### Cosa serve
 
 1. **Python 3.10 o più recente.** Se non ce l'hai, scaricalo da https://www.python.org/downloads/ e installalo
    (su Windows spunta "Add python.exe to PATH" durante l'installazione).
 2. **La tua Garmin Connect Personal API key**, dal programma
    [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).
 
-### Come si usa
+#### Come si usa
 
 1. **Scarica il programma**: in alto in questa pagina premi il pulsante verde **Code**, poi **Download ZIP**,
    e decomprimi la cartella dove preferisci (per esempio in Documenti).
@@ -162,8 +195,19 @@ Su Windows: Utilità di pianificazione, programma `.venv\Scripts\python.exe`, ar
 ## English
 
 A Grafana-style dashboard for your own Garmin data, built **only** with the official Garmin Connect
-Personal API. Double-click to open, paste your key, and it downloads your data and shows the dashboard:
-no terminal needed. Everything runs on your computer. Interface in Italian or English.
+Personal API. Interface in Italian or English. Two ways to use it:
+
+- **Website (easiest)**: open the site link, choose English, paste your key and press "Connect and download my data".
+  After about 2 minutes the dashboard opens. The key is not saved to disk (it stays in memory while the page is open);
+  downloaded data stays on the server only for your visit and is deleted within 6 hours, or immediately with
+  **Settings**, **Log out and delete my data**. The site is hosted on Streamlit Community Cloud, so key and data pass
+  through its servers during your visit. Recovery time from .FIT files is not available on the website.
+- **Program on your computer**: double click, your key and data never leave your computer. See below.
+
+To publish the website yourself: sign in at https://share.streamlit.io with GitHub, **Create app**, repository
+`MarvinBonazzo/garmin-personal-dashboard`, branch `main`, main file `app.py`, Python 3.12 in Advanced settings,
+no secrets needed. The program detects it is running there and switches to website mode automatically
+(set `GARMIN_WEB=1` to try it locally).
 
 ### What you need
 

@@ -20,9 +20,13 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import shutil
+import tempfile
 import threading
 import time
+import uuid
 from datetime import date
+from pathlib import Path
 from html import escape
 
 import pandas as pd
@@ -39,7 +43,7 @@ import metrics
 import riassunti
 from garmin_client import verifica_chiave
 from lingua import TIPI_ATTIVITA, data_lunga, num, tr, traduci
-from sync import FILE_BLOCCO, sync_in_corso
+from sync import sync_in_corso
 
 # ======================================================================
 # 1. IMPOSTAZIONI E STILE
@@ -52,6 +56,44 @@ if "lingua_scelta" not in st.session_state:
 lingua.imposta(st.session_state["lingua_scelta"])
 
 PERIODI = [7, 30, 90, 365]
+
+# ----------------------------------------------------------------------
+# Versione web (sito pubblico) o versione per computer?
+# Sul sito (Streamlit Community Cloud, che mette il programma in /mount/src) ogni visitatore
+# ha la SUA chiave e i SUOI dati, tenuti solo in una cartella temporanea per la durata della visita.
+# Si può forzare la versione web anche altrove con la variabile GARMIN_WEB=1.
+# ----------------------------------------------------------------------
+WEB = os.getenv("GARMIN_WEB") == "1" or Path("/mount/src").exists()
+CARTELLA_SESSIONI = Path(tempfile.gettempdir()) / "garmin_dashboard_sessioni"
+ORE_CONSERVAZIONE_WEB = 6     # dopo quante ore si cancellano i dati di un visitatore
+
+
+def pulisci_sessioni_vecchie():
+    """Cancella i dati temporanei dei visitatori più vecchi di ORE_CONSERVAZIONE_WEB."""
+    limite = time.time() - ORE_CONSERVAZIONE_WEB * 3600
+    for cartella in CARTELLA_SESSIONI.glob("*"):
+        try:
+            if cartella.stat().st_mtime < limite:
+                shutil.rmtree(cartella, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def cartella_dati():
+    """Dove stanno database, file .FIT e log: data/ sul computer, una cartella temporanea per
+    ogni visitatore sul sito."""
+    if not WEB:
+        return db.PERCORSO_DB.parent
+    if "id_visita" not in st.session_state:
+        pulisci_sessioni_vecchie()
+        st.session_state["id_visita"] = uuid.uuid4().hex
+    cartella = CARTELLA_SESSIONI / st.session_state["id_visita"]
+    cartella.mkdir(parents=True, exist_ok=True)
+    return cartella
+
+
+DB = cartella_dati() / "garmin.db"
+FILE_BLOCCO = DB.parent / "sync.lock"
 
 
 def nome_periodo(giorni):
@@ -103,14 +145,14 @@ st.markdown(f"""
 # ======================================================================
 def versione_db():
     """Data di modifica del database: quando cambia, la cache si svuota da sola."""
-    return db.PERCORSO_DB.stat().st_mtime if db.PERCORSO_DB.exists() else 0
+    return DB.stat().st_mtime if DB.exists() else 0
 
 
-@st.cache_data(show_spinner=False)
-def carica(versione):
-    # "versione" = data di modifica del database: se cambia, Streamlit rilegge i dati.
-    # (Non deve iniziare con "_", altrimenti Streamlit lo ignorerebbe per la cache.)
-    grezzi = db.tutto()
+@st.cache_data(show_spinner=False, max_entries=20, ttl=ORE_CONSERVAZIONE_WEB * 3600)
+def carica(percorso, versione):
+    # "percorso" e "versione" (data di modifica del database) fanno da chiave della cache:
+    # se cambiano, Streamlit rilegge i dati. (Non devono iniziare con "_", altrimenti verrebbero ignorati.)
+    grezzi = db.tutto(percorso)
     # Giorni e notti in cui l'orologio non era indossato abbastanza diventano vuoti
     dati = metrics.solo_dati_validi(grezzi)
     dati["carichi"] = metrics.carichi(grezzi["attivita"])
@@ -120,7 +162,7 @@ def carica(versione):
 # ======================================================================
 # PRIMO AVVIO: schermata della chiave API e caricamento dei dati
 # ======================================================================
-LOG_SYNC = db.PERCORSO_DB.parent / "sync.log"
+LOG_SYNC = DB.parent / "sync.log"
 
 # Cosa stiamo scaricando, per la barra di avanzamento: (inizio %, fine %, descrizione)
 FASI = {
@@ -142,9 +184,17 @@ def selettore_lingua():
         st.session_state["lingua_scelta"] = lingua.attuale()
 
 
+def chiave_attuale():
+    """La API key: sul sito resta solo nella memoria della visita, sul computer è nel file .env."""
+    if WEB:
+        return st.session_state.get("chiave_api")
+    return os.getenv("GARMIN_API_KEY") or impostazioni.leggi().get("GARMIN_API_KEY")
+
+
 def ambiente_sync():
-    """Variabili per i processi di sync: la chiave (dal file .env) e la lingua scelta."""
-    return {**os.environ, **impostazioni.leggi(), "LINGUA": lingua.attuale()}
+    """Variabili per i processi di sync: chiave, database di questo visitatore e lingua scelta."""
+    ambiente = {**os.environ, "GARMIN_API_KEY": chiave_attuale() or "", "GARMIN_DB": str(DB), "LINGUA": lingua.attuale()}
+    return ambiente
 
 
 def avvia_in_background(fase):
@@ -160,10 +210,10 @@ def avvia_in_background(fase):
 
 def leggi_meta_veloce(chiave):
     """Legge una voce dei meta senza caricare tutto il database."""
-    if not db.PERCORSO_DB.exists():
+    if not DB.exists():
         return None
     try:
-        with sqlite3.connect(db.PERCORSO_DB, timeout=5) as conn:
+        with sqlite3.connect(DB, timeout=5) as conn:
             riga = conn.execute("SELECT valore FROM meta WHERE chiave=?", (chiave,)).fetchone()
         return riga[0] if riga else None
     except sqlite3.Error:
@@ -198,16 +248,28 @@ def schermata_chiave():
                                    placeholder=tr("Incolla qui la chiave", "Paste the key here"))
             inviata = st.form_submit_button(tr("Collega e scarica i miei dati", "Connect and download my data"),
                                             type="primary", width="stretch")
-        st.caption(tr(
-            "La chiave viene salvata solo su questo computer (nel file .env della cartella del programma) "
-            "e viene inviata solo a Garmin. Il programma legge i dati, non modifica niente sul tuo account.",
-            "The key is saved only on this computer (in the .env file in the program folder) and is sent only "
-            "to Garmin. The program reads your data, it does not change anything on your account."))
+        if WEB:
+            st.caption(tr(
+                f"La chiave non viene salvata: resta solo in memoria finché questa pagina è aperta, e serve solo a "
+                f"chiedere i tuoi dati a Garmin. I dati scaricati restano su questo sito solo per la visita e vengono "
+                f"cancellati entro {ORE_CONSERVAZIONE_WEB} ore. Il programma legge i dati, non modifica niente sul tuo account.",
+                f"The key is not saved: it stays in memory only while this page is open, and is used only to ask "
+                f"Garmin for your data. Downloaded data stays on this site only for your visit and is deleted within "
+                f"{ORE_CONSERVAZIONE_WEB} hours. The program reads your data, it does not change anything on your account."))
+        else:
+            st.caption(tr(
+                "La chiave viene salvata solo su questo computer (nel file .env della cartella del programma) "
+                "e viene inviata solo a Garmin. Il programma legge i dati, non modifica niente sul tuo account.",
+                "The key is saved only on this computer (in the .env file in the program folder) and is sent only "
+                "to Garmin. The program reads your data, it does not change anything on your account."))
         if inviata:
             with st.spinner(tr("Controllo la chiave con Garmin...", "Checking the key with Garmin...")):
                 valida, messaggio = verifica_chiave(chiave)
             if valida:
-                impostazioni.salva(GARMIN_API_KEY=chiave.strip(), LINGUA=lingua.attuale())
+                if WEB:
+                    st.session_state["chiave_api"] = chiave.strip()     # solo in memoria
+                else:
+                    impostazioni.salva(GARMIN_API_KEY=chiave.strip(), LINGUA=lingua.attuale())
                 st.rerun()
             else:
                 st.error(messaggio)
@@ -228,9 +290,9 @@ def schermata_caricamento():
         barra = st.progress(0, text=tr("Avvio...", "Starting..."))
         dettagli = st.empty()
 
-        if sync_in_corso():
+        if sync_in_corso(FILE_BLOCCO):
             # Un sync è già partito (per esempio da un'altra scheda): seguiamo il suo avanzamento
-            while sync_in_corso():
+            while sync_in_corso(FILE_BLOCCO):
                 valore = leggi_meta_veloce("progresso") or ""
                 parti = valore.split("|")
                 if len(parti) == 3:
@@ -254,8 +316,10 @@ def schermata_caricamento():
         processo.wait()
         if processo.returncode == 0:
             barra.progress(100, text=tr("Fatto!", "Done!"))
-            avvia_in_background("extra")      # età fitness e tempo di recupero, senza farti aspettare
-            st.cache_data.clear()
+            if not WEB:
+                # Età fitness e tempo di recupero (lenti) continuano in background.
+                # Sul sito li saltiamo: la visita deve essere veloce.
+                avvia_in_background("extra")
             time.sleep(1)
             st.rerun()
         else:
@@ -267,7 +331,7 @@ def schermata_caricamento():
 
 
 # Se manca la chiave: prima schermata. Se mancano i dati: schermata di caricamento.
-if not impostazioni.chiave_presente():
+if not chiave_attuale():
     schermata_chiave()
     st.stop()
 if not (leggi_meta_veloce("base_completata") or leggi_meta_veloce("ultimo_sync")):
@@ -275,7 +339,7 @@ if not (leggi_meta_veloce("base_completata") or leggi_meta_veloce("ultimo_sync")
     st.stop()
 
 VERSIONE = versione_db()
-DATI = carica(VERSIONE)
+DATI = carica(str(DB), VERSIONE)
 META = DATI["meta"]
 
 
@@ -444,7 +508,7 @@ with c2:
         testo += "<br>" + tr(f"Giorni esclusi nel periodo: {len(esclusi_periodo)}",
                              f"Excluded days in this period: {len(esclusi_periodo)}") + info("orologio_indossato")
     # Download ancora in corso in background (età fitness, tempo di recupero)
-    SYNC_ATTIVO = sync_in_corso()
+    SYNC_ATTIVO = sync_in_corso(FILE_BLOCCO)
     if SYNC_ATTIVO:
         parti = (leggi_meta_veloce("progresso") or "").split("|")
         if len(parti) == 3:
@@ -459,24 +523,36 @@ with c3:
 
 with c6:
     with st.popover(tr("Impostazioni", "Settings"), width="stretch"):
-        st.markdown(f"**{tr('Account Garmin', 'Garmin account')}**")
-        cancella = st.checkbox(tr("Cancella anche i dati scaricati su questo computer",
-                                  "Also delete the data downloaded on this computer"),
-                               help=tr("Da fare se colleghi un account diverso.", "Do this if you connect a different account."))
-        if st.button(tr("Cambia API key", "Change API key"), width="stretch", disabled=SYNC_ATTIVO):
-            impostazioni.rimuovi_chiave()
-            if cancella:
-                db.PERCORSO_DB.unlink(missing_ok=True)
-                for f in (db.PERCORSO_DB.parent / "fit").glob("*.fit"):
-                    f.unlink()
-            st.cache_data.clear()
-            st.rerun()
-        st.divider()
-        if st.button(tr("Chiudi l'applicazione", "Quit the application"), width="stretch"):
-            st.success(tr("Applicazione chiusa: puoi chiudere questa scheda del browser.",
-                          "Application closed: you can close this browser tab."))
-            # Ferma il server dopo un secondo (il tempo di mostrare il messaggio)
-            threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+        if WEB:
+            # Sul sito: "Esci" dimentica la chiave e cancella subito i dati di questa visita.
+            # (Niente "Chiudi l'applicazione": spegnerebbe il sito per tutti.)
+            st.caption(tr("La chiave e i dati di questa visita vengono dimenticati quando esci "
+                          f"(e comunque entro {ORE_CONSERVAZIONE_WEB} ore).",
+                          "The key and the data of this visit are forgotten when you log out "
+                          f"(and anyway within {ORE_CONSERVAZIONE_WEB} hours)."))
+            if st.button(tr("Esci e cancella i miei dati", "Log out and delete my data"), width="stretch",
+                         disabled=SYNC_ATTIVO):
+                shutil.rmtree(DB.parent, ignore_errors=True)
+                st.session_state.clear()
+                st.rerun()
+        else:
+            st.markdown(f"**{tr('Account Garmin', 'Garmin account')}**")
+            cancella = st.checkbox(tr("Cancella anche i dati scaricati su questo computer",
+                                      "Also delete the data downloaded on this computer"),
+                                   help=tr("Da fare se colleghi un account diverso.", "Do this if you connect a different account."))
+            if st.button(tr("Cambia API key", "Change API key"), width="stretch", disabled=SYNC_ATTIVO):
+                impostazioni.rimuovi_chiave()
+                if cancella:
+                    DB.unlink(missing_ok=True)
+                    for f in (DB.parent / "fit").glob("*.fit"):
+                        f.unlink()
+                st.rerun()
+            st.divider()
+            if st.button(tr("Chiudi l'applicazione", "Quit the application"), width="stretch"):
+                st.success(tr("Applicazione chiusa: puoi chiudere questa scheda del browser.",
+                              "Application closed: you can close this browser tab."))
+                # Ferma il server dopo un secondo (il tempo di mostrare il messaggio)
+                threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
 
 with c4:
     with st.popover(tr("Esporta", "Export"), width="stretch"):
@@ -486,7 +562,7 @@ with c4:
                            format_func=lambda f: {"xlsx": "Excel (.xlsx)", "csv": "CSV (ZIP)", "json": "JSON"}[f])
         if st.button(tr("Prepara il file", "Prepare file"), width="stretch"):
             with st.spinner(tr("Preparo il file...", "Preparing file...")):
-                st.session_state["file_export"] = export.esporta(GIORNI, formato, db.tutto())
+                st.session_state["file_export"] = export.esporta(GIORNI, formato, db.tutto(DB))
         if "file_export" in st.session_state:
             nome_f, contenuto = st.session_state["file_export"]
             st.download_button(tr(f"Scarica {nome_f}", f"Download {nome_f}"), contenuto, file_name=nome_f, width="stretch")
@@ -496,7 +572,9 @@ if aggiorna:
     with st.status(tr("Sincronizzazione in corso...", "Sync in progress..."), expanded=True) as stato:
         righe = []
         riquadro_log = st.empty()
-        processo = subprocess.Popen([sys.executable, "sync.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        # Sul sito solo la fase base (veloce); sul computer tutto
+        processo = subprocess.Popen([sys.executable, "sync.py", "--fase", "base" if WEB else "tutto"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, bufsize=1, env=ambiente_sync())
         for riga in processo.stdout:
             if riga.startswith("@@PROGRESSO|"):
@@ -506,7 +584,6 @@ if aggiorna:
         processo.wait()
         if processo.returncode == 0:
             stato.update(label=tr("Dati aggiornati", "Data updated"), state="complete", expanded=False)
-            st.cache_data.clear()
             st.session_state.pop("file_export", None)
             st.rerun()
         else:

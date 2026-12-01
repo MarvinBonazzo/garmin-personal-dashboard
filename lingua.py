@@ -9,27 +9,31 @@ così le due versioni stanno una accanto all'altra e si modificano facilmente.
 """
 
 import os
+import threading
 
 from dotenv import load_dotenv
 
 load_dotenv()
-_lingua = os.getenv("LINGUA", "it").strip().lower()
-if _lingua not in ("it", "en"):
-    _lingua = "it"
+_PREDEFINITA = os.getenv("LINGUA", "it").strip().lower()
+if _PREDEFINITA not in ("it", "en"):
+    _PREDEFINITA = "it"
+
+# Ogni visitatore della dashboard ha il suo "filo" di esecuzione: salviamo la lingua lì,
+# così due persone collegate insieme al sito possono usare lingue diverse.
+_stato = threading.local()
 
 
 def imposta(lingua):
-    global _lingua
-    _lingua = lingua if lingua in ("it", "en") else "it"
+    _stato.lingua = lingua if lingua in ("it", "en") else "it"
 
 
 def attuale():
-    return _lingua
+    return getattr(_stato, "lingua", _PREDEFINITA)
 
 
 def tr(it, en):
     """Restituisce il testo nella lingua attuale."""
-    return en if _lingua == "en" else it
+    return en if attuale() == "en" else it
 
 
 def num(x, decimali=0):
@@ -37,18 +41,18 @@ def num(x, decimali=0):
     if x is None or x != x:   # x != x vale per NaN
         return "—"
     testo = f"{x:,.{decimali}f}"
-    if _lingua == "it":
+    if attuale() == "it":
         testo = testo.replace(",", "X").replace(".", ",").replace("X", ".")
     return testo
 
 
 def data_breve(ts):
     """30/11 (it) oppure 11/30 (en)."""
-    return ts.strftime("%m/%d") if _lingua == "en" else ts.strftime("%d/%m")
+    return ts.strftime("%m/%d") if attuale() == "en" else ts.strftime("%d/%m")
 
 
 def data_lunga(ts):
-    return ts.strftime("%m/%d/%Y") if _lingua == "en" else ts.strftime("%d/%m/%Y")
+    return ts.strftime("%m/%d/%Y") if attuale() == "en" else ts.strftime("%d/%m/%Y")
 
 
 # Traduzioni di valori che arrivano da Garmin o dal database
