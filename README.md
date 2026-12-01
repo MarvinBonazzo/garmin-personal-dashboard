@@ -1,5 +1,7 @@
 # Garmin Personal Dashboard
 
+**Sito / Website: https://garmin-personal-dashboard.streamlit.app**
+
 Repository: https://github.com/MarvinBonazzo/garmin-personal-dashboard
 
 [Italiano](#italiano) | [English](#english)
@@ -27,7 +29,7 @@ ufficiale. Interfaccia in italiano o inglese. Si può usare in due modi:
 
 ### Versione web (la più semplice)
 
-1. Apri il link del sito (in cima a questa pagina, appena pubblicato).
+1. Apri il sito: **https://garmin-personal-dashboard.streamlit.app**
 2. Scegli la lingua, incolla la tua **Garmin Connect Personal API key** e premi "Collega e scarica i miei dati".
 3. Dopo circa 2 minuti si apre la dashboard. Per uscire: **Impostazioni**, **Esci e cancella i miei dati**.
 
@@ -197,7 +199,7 @@ Su Windows: Utilità di pianificazione, programma `.venv\Scripts\python.exe`, ar
 A Grafana-style dashboard for your own Garmin data, built **only** with the official Garmin Connect
 Personal API. Interface in Italian or English. Two ways to use it:
 
-- **Website (easiest)**: open the site link, choose English, paste your key and press "Connect and download my data".
+- **Website (easiest)**: open **https://garmin-personal-dashboard.streamlit.app**, choose English, paste your key and press "Connect and download my data".
   After about 2 minutes the dashboard opens. The key is not saved to disk (it stays in memory while the page is open);
   downloaded data stays on the server only for your visit and is deleted within 6 hours, or immediately with
   **Settings**, **Log out and delete my data**. The site is hosted on Streamlit Community Cloud, so key and data pass
