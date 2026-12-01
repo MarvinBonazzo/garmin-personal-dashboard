@@ -44,9 +44,9 @@ STATO_FORMA = {
 }
 # Colore di ogni stato nella dashboard
 COLORE_STATO = {
-    "In miglioramento": "#73BF69", "Mantenimento": "#73BF69", "Recupero": "#5794F2",
-    "Fuori allenamento": "#FF9830", "Non produttivo": "#FF9830", "Al limite": "#FADE2A",
-    "Affaticato": "#F2495C", "Sovraccarico": "#F2495C",
+    "In miglioramento": "#7FBF7A", "Mantenimento": "#7FBF7A", "Recupero": "#C9C9C9",
+    "Fuori allenamento": "#D9A066", "Non produttivo": "#D9A066", "Al limite": "#E6C760",
+    "Affaticato": "#E06666", "Sovraccarico": "#E06666",
 }
 
 # Traduzione in inglese dei nomi usati qui (zone, stati, tendenze)

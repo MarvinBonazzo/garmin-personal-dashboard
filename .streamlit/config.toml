@@ -1,10 +1,10 @@
-# Tema scuro in stile Grafana per la dashboard
+# Tema scuro grigio-nero; colore secondario sabbia (si accorda con il grigio e con i grafici color panna)
 [theme]
 base = "dark"
-primaryColor = "#5794F2"
-backgroundColor = "#111217"
-secondaryBackgroundColor = "#181b1f"
-textColor = "#ccccdc"
+primaryColor = "#9C8560"
+backgroundColor = "#0f0f11"
+secondaryBackgroundColor = "#1b1b1e"
+textColor = "#e4e4e4"
 font = "sans serif"
 
 [browser]

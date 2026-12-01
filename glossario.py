@@ -258,11 +258,66 @@ def nome(chiave):
     return tr(*TERMINI[chiave]["nome"])
 
 
+# ======================================================================
+# Spiegazioni BREVI: una frase semplice per termine. Sono quelle che compaiono
+# passando sulle (i). Le versioni lunghe qui sopra restano per chi vuole approfondire.
+# ======================================================================
+BREVE = {
+    "hrv": ("Quanto varia il tempo tra un battito e l'altro di notte. Più alta del tuo solito = più riposato.",
+            "How much the time between heartbeats varies at night. Higher than your usual = more rested."),
+    "baseline": ("La tua fascia normale di HRV. Dentro = tutto ok, sotto = stanchezza.",
+                 "Your normal HRV range. Inside = all good, below = fatigue."),
+    "battito_riposo": ("I battiti al minuto quando sei a riposo. Più basso = cuore più allenato e riposato.",
+                       "Heartbeats per minute at rest. Lower = fitter, more rested heart."),
+    "body_battery": ("La tua energia da 0 a 100: si ricarica dormendo, si scarica con sforzo e stress.",
+                     "Your energy from 0 to 100: charges while sleeping, drains with effort and stress."),
+    "stress": ("Quanto è attivato il corpo durante il giorno, da 0 a 100. Sotto 35 di media è buono.",
+               "How activated your body is during the day, 0 to 100. A daily average below 35 is good."),
+    "sonno_profondo": ("La fase in cui il corpo si ripara. Di solito 16–33% della notte.",
+                       "The phase when your body repairs itself. Usually 16-33% of the night."),
+    "sonno_leggero": ("La fase di passaggio, la più lunga della notte.", "The transition phase, the longest of the night."),
+    "sonno_rem": ("La fase dei sogni, utile per memoria e umore. Di solito 21–31%.",
+                  "The dreaming phase, good for memory and mood. Usually 21-31%."),
+    "sonno_sveglio": ("Minuti svegli durante la notte. Pochi è normale.", "Minutes awake during the night. A few is normal."),
+    "punteggio_sonno": ("Il voto di Garmin alla notte, da 0 a 100. Sopra 80 è buono.",
+                        "Garmin's grade for the night, 0 to 100. Above 80 is good."),
+    "fabbisogno_sonno": ("Quanto sonno ti serviva secondo Garmin.", "How much sleep Garmin thinks you needed."),
+    "orologio_indossato": ("Giorni in cui l'orologio è stato tolto a lungo: non contano nelle medie.",
+                           "Days when the watch was off for long: they don't count in averages."),
+    "vo2max": ("Quanto ossigeno usa il corpo sotto sforzo: è la tua forma aerobica. Più alto = più in forma.",
+               "How much oxygen your body uses during effort: your aerobic fitness. Higher = fitter."),
+    "eta_fitness": ("L'età che il tuo fisico dimostra. Più bassa della tua età = sei in forma.",
+                    "The age your body looks like. Lower than your age = you're fit."),
+    "training_effect_aerobico": ("Quanto un allenamento ha migliorato la resistenza, da 0 a 5.",
+                                 "How much a workout improved endurance, 0 to 5."),
+    "training_effect_anaerobico": ("Quanto un allenamento ha allenato gli scatti, da 0 a 5.",
+                                   "How much a workout trained short hard efforts, 0 to 5."),
+    "carico": ("Quanto pesa un allenamento per il corpo.", "How heavy a workout is for your body."),
+    "carico_acuto": ("Quanto ti sei allenato negli ultimi 7 giorni.", "How much you trained in the last 7 days."),
+    "carico_cronico": ("Quanto ti sei allenato in media nelle ultime 4 settimane.", "How much you trained on average in the last 4 weeks."),
+    "acwr": ("Ultima settimana diviso ultimo mese. Tra 0,8 e 1,3 = giusto, sopra 1,5 = troppo.",
+             "Last week divided by last month. 0.8-1.3 = right, above 1.5 = too much."),
+    "zone_fc": ("Cinque fasce di battito, da facile (1) a massimo (5).", "Five heart rate bands, from easy (1) to max (5)."),
+    "recupero": ("Ore che servono per riprendersi dopo un allenamento (stima dell'orologio).",
+                 "Hours needed to recover after a workout (watch estimate)."),
+    "stato_forma": ("Calcolo di questo programma: dice se l'allenamento ti sta facendo bene.",
+                    "Calculated by this program: tells you whether training is working for you."),
+    "dinamiche_corsa": ("Come corri: cadenza, passo, contatto col suolo.", "How you run: cadence, stride, ground contact."),
+    "passo": ("Minuti per fare un km. Più basso = più veloce.", "Minutes per km. Lower = faster."),
+    "minuti_intensi": ("Minuti di movimento intenso. Consigliati almeno 150 a settimana.",
+                       "Minutes of brisk movement. At least 150 a week recommended."),
+    "passi": ("Passi fatti nella giornata. 7.000–10.000 è un buon livello.", "Steps taken in the day. 7,000-10,000 is a good level."),
+}
+
+
 def tooltip(chiave):
-    """Testo completo di un termine, per il tooltip (i)."""
-    t = TERMINI[chiave]
-    return (f"{tr(*t['cosa'])}\n\n{tr('Paragone', 'Analogy')}: {tr(*t['analogia'])}\n\n"
-            f"{tr('Come leggerlo', 'How to read it')}: {tr(*t['lettura'])}")
+    """Spiegazione breve di un termine, per il fumetto (i)."""
+    return tr(*BREVE[chiave])
+
+
+def tooltip_elenco(chiavi):
+    """Spiegazioni brevi di più termini, una per riga (fumetto (i) dei grafici)."""
+    return "\n".join(f"{nome(k)}: {tooltip(k)}" for k in chiavi)
 
 
 # ======================================================================

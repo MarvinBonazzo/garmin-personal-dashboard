@@ -121,9 +121,12 @@ def nome_periodo(giorni):
 
 
 # Colori (palette di Grafana)
-VERDE, GIALLO, ROSSO = "#73BF69", "#FADE2A", "#F2495C"
-BLU, AZZURRO, ARANCIO, VIOLA, GRIGIO = "#5794F2", "#8AB8FF", "#FF9830", "#B877D9", "#8e8e8e"
-SFONDO_PANNELLO, BORDO, TESTO, TESTO2 = "#181b1f", "#2c3235", "#ccccdc", "#9fa7b3"
+# Pagina grigio-nera; come colore secondario un sabbia caldo (si accorda con il grigio e con i grafici color panna).
+# Verde/giallo/rosso solo per dire "bene / così così / male".
+VERDE, GIALLO, ROSSO = "#7FBF7A", "#E6C760", "#E06666"
+SABBIA, SABBIA_SCURO, GRIGIO = "#D8C9A6", "#9C8560", "#8a8a8a"
+BLU, AZZURRO, ARANCIO, VIOLA = SABBIA, "#C9C9C9", "#D9A066", "#B8A9C9"   # nomi storici, ora toni neutri
+SFONDO_PANNELLO, BORDO, TESTO, TESTO2 = "#18181b", "#2b2b2f", "#e4e4e4", "#9b9b9b"
 # Grafici chiari color panna: sfondo, griglia e colori delle linee più scuri, per leggerli bene sul chiaro
 PANNA, PANNA_FONDO, PANNA_GRIGLIA, G_TESTO = "#FBF6EA", "#F4EDDC", "#E4DAC4", "#4a4538"
 G_VERDE, G_ROSSO, G_BLU, G_AZZURRO = "#2E8B4E", "#C93C3C", "#2F6FD1", "#7FB0EC"
@@ -152,9 +155,12 @@ st.markdown(f"""
   .stat .tit {{ font-size: 13px; font-weight: 600; color: {TESTO}; }}
   .stat .num {{ font-size: 32px; font-weight: 600; line-height: 1.15; margin-top: 6px; font-variant-numeric: tabular-nums; }}
   .stat .sub {{ font-size: 12px; color: {TESTO2}; margin-top: 4px; line-height: 1.45; }}
-  .riassunto {{ background: {SFONDO_PANNELLO}; border: 1px solid {BORDO}; border-left: 3px solid {BLU};
+  .riassunto {{ background: {SFONDO_PANNELLO}; border: 1px solid {BORDO}; border-left: 3px solid {SABBIA};
       border-radius: 3px; padding: 12px 16px; font-size: 15px; line-height: 1.6; margin-bottom: 12px; }}
-  .nota {{ font-size: 13.5px; color: {TESTO}; border-left: 3px solid {BLU}; padding: 4px 4px 4px 12px; }}
+  .nota {{ font-size: 13.5px; color: {TESTO}; border-left: 3px solid {SABBIA}; padding: 4px 4px 4px 12px; }}
+  /* Barra dei periodi e scelta della data al centro */
+  .st-key-periodo, .st-key-giorno_scelto, .st-key-gran {{ display: flex; justify-content: center; }}
+  .st-key-periodo {{ align-self: center; margin-left: auto; margin-right: auto; }}
   /* Riquadri a cerchio: anello colorato e numero grande al centro */
   .cerchio-box {{ text-align: center; padding: 4px 0 8px 0; }}
   .cerchio-tit {{ font-size: 13.5px; font-weight: 600; color: {TESTO}; }}
@@ -169,6 +175,7 @@ st.markdown(f"""
   /* Grafici chiari color panna, con gli angoli arrotondati */
   [data-testid="stPlotlyChart"] {{ border-radius: 8px; overflow: hidden; }}
   .titolo-riga {{ font-size: 15px; font-weight: 650; color: {TESTO}; margin: 2px 0 8px 0; }}
+  .titolo-riga .info .tip {{ width: 380px; }}
   /* Spiegazioni a scomparsa a sinistra dei grafici */
   [class*="st-key-pannello"] [data-testid="stExpander"] details {{ border: none; background: transparent; }}
   [class*="st-key-pannello"] [data-testid="stExpander"] summary {{ padding-left: 0; font-size: 13px; color: {TESTO2}; }}
@@ -176,7 +183,7 @@ st.markdown(f"""
   .spiega {{ font-size: 12.5px; color: {TESTO2}; line-height: 1.45; margin-top: 2px; }}
   .nota ul {{ margin: 0; padding-left: 18px; }} .nota li {{ margin-bottom: 4px; line-height: 1.45; }}
   .vuoto {{ color: {TESTO2}; font-size: 13px; padding: 70px 0; text-align: center; }}
-  .barra {{ font-size: 12.5px; color: {TESTO2}; padding-top: 8px; line-height: 1.6; }}
+  .barra {{ font-size: 12px; color: {TESTO2}; line-height: 1.55; margin-top: 2px; }}
   .avviso {{ color: {GIALLO}; }}
 </style>
 """, unsafe_allow_html=True)
@@ -453,27 +460,6 @@ def valore_giorno(tabella, colonna):
     return None if pd.isna(v) else v
 
 
-def confronto_riquadro(attuale, precedente, formato, meglio="alto", decimali=0):
-    """Testo sotto un riquadro: valore di riferimento (con le date) e differenza colorata.
-    Nella vista di un giorno il riferimento è la media dei 7 giorni prima, altrimenti il periodo precedente."""
-    if GIORNI == 1:
-        etichetta = tr("Media 7 giorni prima", "Previous 7-day average")
-    else:
-        etichetta = tr("Periodo precedente", "Previous period") + f" ({riassunti.intervallo(PREC_INIZIO, PREC_FINE)})"
-    if attuale is None or precedente is None or pd.isna(attuale) or pd.isna(precedente):
-        return f"{etichetta}: <span style='color:{GRIGIO}'>{tr('nessun dato', 'no data')}</span>"
-    diff = attuale - precedente
-    testo = f"{etichetta}: {formato(precedente)}<br>"
-    if round(abs(diff), decimali) == 0:
-        return testo + f"<span style='color:{GRIGIO}'>{tr('uguale', 'same')}</span>"
-    buono = None if meglio is None else (diff > 0) == (meglio == "alto")
-    colore = GRIGIO if buono is None else (VERDE if buono else ROSSO)
-    simbolo = "▲" if diff > 0 else "▼"
-    differenza = formato(abs(diff)) if formato is not ore_min else f"{round(abs(diff))} min"
-    return testo + (f"<span style='color:{colore}'>{simbolo} {differenza} "
-                    f"{tr('in più', 'more') if diff > 0 else tr('in meno', 'less')}</span>")
-
-
 def riquadro(colonna, titolo, chiave, numero, colore, sotto, unita="", pieno=1.0):
     """Riquadro a cerchio: titolo con (i), anello colorato riempito per la frazione 'pieno' (0-1),
     numero grande al centro e sotto il confronto."""
@@ -525,18 +511,11 @@ def riga(chiave, titolo, termini):
     a destra il riassunto. Restituisce le colonne (centro, destra)."""
     contenitore = st.container(border=True, key=f"pannello_{chiave}")
     with contenitore:
-        sinistra, centro, destra = st.columns([1.1, 3.4, 2], gap="medium")
-        with sinistra:
-            st.markdown(f"<div class='titolo-riga'>{escape(titolo)}</div>", unsafe_allow_html=True)
-            with st.expander(f"ⓘ  {tr('Spiegazioni', 'Explanations')}", expanded=False):
-                for termine in termini:
-                    t = glossario.TERMINI[termine]
-                    st.markdown(
-                        f"<div class='spiega-nome'>{escape(glossario.nome(termine))}</div>"
-                        f"<div class='spiega'>{escape(tr(*t['cosa']))}</div>"
-                        f"<div class='spiega'><b>{tr('Paragone', 'Analogy')}:</b> {escape(tr(*t['analogia']))}</div>"
-                        f"<div class='spiega'><b>{tr('Come leggerlo', 'How to read it')}:</b> {escape(tr(*t['lettura']))}</div>",
-                        unsafe_allow_html=True)
+        # Titolo con la (i): passandoci sopra compaiono le spiegazioni brevi dei termini del grafico
+        testo = escape(glossario.tooltip_elenco(termini)).replace("\n", "<br><br>")
+        st.markdown(f"<div class='titolo-riga'>{escape(titolo)}"
+                    f"<span class='info'>ⓘ<span class='tip'>{testo}</span></span></div>", unsafe_allow_html=True)
+        centro, destra = st.columns([3, 2], gap="medium")
     return centro, destra
 
 
@@ -559,6 +538,7 @@ def scarto_orario(record):
 t1, t2, t3, t4 = st.columns([5.2, 1.3, 1.1, 1.4], vertical_alignment="center")
 with t1:
     st.markdown(f"<h3 style='margin:0'>{tr('Il mio Garmin', 'My Garmin')}</h3>", unsafe_allow_html=True)
+    area_informazioni = st.empty()      # riempita più sotto (ultimo aggiornamento, avvisi)
 
 SYNC_ATTIVO = sync_in_corso(FILE_BLOCCO)
 with t2:
@@ -607,10 +587,10 @@ COPERTURA = pd.Timestamp(META.get("copertura_dal") or META.get("primo_giorno_gio
 _ultimi = [df.index.max() for df in (DATI["grezzi"]["sonno"], DATI["grezzi"]["giornaliero"]) if not df.empty]
 ULTIMO_GIORNO_DATI = min(max(_ultimi), pd.Timestamp(OGGI)) if _ultimi else pd.Timestamp(OGGI)
 
-p1, p2, p3 = st.columns([3.4, 1.6, 3.4], vertical_alignment="center")
-with p1:
-    GIORNI = st.segmented_control(tr("Periodo", "Period"), PERIODI, default=1, format_func=nome_periodo, key="periodo",
-                                  label_visibility="collapsed") or 1
+st.write("")
+GIORNI = st.segmented_control(tr("Periodo", "Period"), PERIODI, default=1, format_func=nome_periodo, key="periodo",
+                              label_visibility="collapsed") or 1
+_, p2, _ = st.columns([2, 1.1, 2])
 with p2:
     GRAN = "giorno"
     if GIORNI == 1:
@@ -637,8 +617,8 @@ else:
 # Servono dati dal periodo precedente (per i confronti) e 28 giorni prima dell'inizio (carico cronico)
 NECESSARIO_DAL = min(PREC_INIZIO, INIZIO - pd.Timedelta(days=28))
 
-with p3:
-    testo = (f"{tr('Ultimo aggiornamento', 'Last update')}: <b>{META.get('ultimo_sync', tr('mai', 'never'))}</b><br>"
+with area_informazioni.container():
+    testo = (f"{tr('Ultimo aggiornamento', 'Last update')}: <b>{META.get('ultimo_sync', tr('mai', 'never'))}</b> · "
              f"{tr('Dati scaricati dal', 'Data downloaded from')}: <b>{data_lunga(COPERTURA)}</b>")
     primo_dato = DATI["grezzi"]["giornaliero"].index.min() if not DATI["grezzi"]["giornaliero"].empty else None
     if primo_dato is not None and INIZIO < primo_dato and COPERTURA <= NECESSARIO_DAL:
@@ -764,42 +744,6 @@ att_periodo = att[(att["data"] >= INIZIO) & (att["data"] <= FINE) & (att["plausi
 corse = att_periodo[att_periodo["tipo"].str.contains("running", na=False)]
 stato_oggi = metrics.stato_forma(carichi, forma, FINE)
 
-# --- Riassunto a parole in cima (regole fisse, niente AI) ---
-frasi = []
-if GIORNI == 1:
-    intestazione = tr("Oggi", "Today") if FINE == pd.Timestamp(OGGI) else data_lunga(FINE)
-    pezzi = []
-    if sonno_ora is not None:
-        pezzi.append(tr(f"hai dormito <b>{ore_min(sonno_ora)}</b>", f"you slept <b>{ore_min(sonno_ora)}</b>")
-                     + (f" ({tr('punteggio', 'score')} {num(punti_ora)})" if punti_ora is not None else ""))
-    if rhr_ora is not None:
-        pezzi.append(tr(f"battito a riposo <b>{num(rhr_ora)}</b>", f"resting heart rate <b>{num(rhr_ora)}</b>"))
-    passi_oggi = valore_giorno("giornaliero", "passi")
-    if passi_oggi is not None:
-        pezzi.append(tr(f"<b>{num(passi_oggi)}</b> passi", f"<b>{num(passi_oggi)}</b> steps"))
-    if len(att_periodo):
-        pezzi.append(tr(f"{len(att_periodo)} attività", f"{len(att_periodo)} activities"))
-    frasi.append(f"<b>{intestazione}</b>: " + (", ".join(pezzi) if pezzi else tr("nessun dato", "no data")) + ".")
-else:
-    if sonno_ora is not None:
-        frasi.append(riassunti.dal_al(INIZIO, FINE) + tr(f" hai dormito in media <b>{ore_min(sonno_ora)}</b> a notte",
-                                                          f" you slept on average <b>{ore_min(sonno_ora)}</b> per night")
-                     + (tr(f" (nel periodo precedente {ore_min(sonno_prima)}).", f" (previous period {ore_min(sonno_prima)}).")
-                        if sonno_prima is not None else "."))
-    if hrv_ora is not None:
-        frasi.append(tr(f"HRV notturna media <b>{num(hrv_ora)} ms</b>", f"Average overnight HRV <b>{num(hrv_ora)} ms</b>")
-                     + (tr(f" (nel periodo precedente {num(hrv_prima)} ms).", f" (previous period {num(hrv_prima)} ms).")
-                        if hrv_prima is not None else "."))
-    if len(corse):
-        altre = len(att_periodo) - len(corse)
-        frasi.append(tr(f"Hai corso <b>{num(corse['distanza_m'].sum() / 1000)} km</b> in {len(corse)} uscite",
-                        f"You ran <b>{num(corse['distanza_m'].sum() / 1000)} km</b> in {len(corse)} runs")
-                     + (tr(f", più {altre} allenamenti di altro tipo.", f", plus {altre} other workouts.") if altre else "."))
-if stato_oggi["zona"]:
-    frasi.append(tr(f"Il carico di allenamento è nella zona «<b>{metrics.etichetta(stato_oggi['zona'])}</b>» (ACWR {num(stato_oggi['acwr'], 2)}).",
-                    f"Training load is in the '<b>{metrics.etichetta(stato_oggi['zona'])}</b>' zone (ACWR {num(stato_oggi['acwr'], 2)})."))
-st.markdown(f"<div class='riassunto'>{' '.join(frasi)}</div>", unsafe_allow_html=True)
-
 # --- Riquadri a cerchio ---
 k = st.columns(6)
 s = stato_oggi
@@ -814,29 +758,47 @@ if s["stato"]:
 else:
     riquadro(k[0], tr("Stato di forma", "Training state"), "stato_forma", "—", GRIGIO, s["motivo"])
 
+# Sotto ogni cerchio non un confronto, ma un'informazione utile per leggere il numero
+if GIORNI == 1:
+    fabbisogno = valore_giorno("sonno", "fabbisogno_min")
+else:
+    fabbisogno = media(ritaglia(sonno, "fabbisogno_min", INIZIO, FINE))
 colore_sonno = GRIGIO if sonno_ora is None else (VERDE if sonno_ora >= 420 else GIALLO if sonno_ora >= 360 else ROSSO)
 riquadro(k[1], tr("Sonno", "Sleep") if GIORNI == 1 else tr("Sonno medio", "Average sleep"), "fabbisogno_sonno",
-         ore_min(sonno_ora), colore_sonno, confronto_riquadro(sonno_ora, sonno_prima, ore_min),
-         unita=tr("a notte", "per night") if GIORNI > 1 else "", pieno=(sonno_ora or 0) / 480)
+         ore_min(sonno_ora), colore_sonno,
+         (tr("Consigliato da Garmin", "Recommended by Garmin") + f": <b>{ore_min(fabbisogno)}</b>") if fabbisogno
+         else tr("Per un adulto: almeno 7 ore", "For an adult: at least 7 hours"),
+         unita=tr("a notte", "per night") if GIORNI > 1 else "",
+         pieno=(sonno_ora or 0) / (fabbisogno or 480))
 
 colore_punti = GRIGIO if punti_ora is None else (VERDE if punti_ora >= 80 else GIALLO if punti_ora >= 60 else ROSSO)
 riquadro(k[2], tr("Punteggio sonno", "Sleep score"), "punteggio_sonno", num(punti_ora), colore_punti,
-         confronto_riquadro(punti_ora, punti_prima, num), unita=tr("su 100", "out of 100"), pieno=(punti_ora or 0) / 100)
+         tr("Buono da 80, ottimo da 90", "Good from 80, excellent from 90"),
+         unita=tr("su 100", "out of 100"), pieno=(punti_ora or 0) / 100)
 
 ultima_base = hrv.loc[:FINE].dropna(subset=["baseline_bassa_ms"]).tail(1)
 bassa = ultima_base["baseline_bassa_ms"].iloc[0] if len(ultima_base) else None
 alta = ultima_base["baseline_alta_ms"].iloc[0] if len(ultima_base) else None
 colore_hrv = GRIGIO if hrv_ora is None or bassa is None else (VERDE if hrv_ora >= bassa else GIALLO if hrv_ora >= bassa * 0.9 else ROSSO)
 riquadro(k[3], "HRV" if GIORNI == 1 else tr("HRV medio", "Average HRV"), "hrv", num(hrv_ora), colore_hrv,
-         confronto_riquadro(hrv_ora, hrv_prima, lambda x: f"{num(x)} ms")
-         + (f"<br>Baseline {num(bassa)}–{num(alta)} ms" if bassa else ""),
+         (tr("La tua fascia normale", "Your normal range") + f": <b>{num(bassa)}–{num(alta)} ms</b>") if bassa
+         else tr("Più alta del tuo solito = più riposato", "Higher than your usual = more rested"),
          unita="ms", pieno=(hrv_ora or 0) / alta if alta else 1)
 
-riquadro(k[4], tr("Battito a riposo", "Resting heart rate"), "battito_riposo", num(rhr_ora), ROSSO if rhr_ora else GRIGIO,
-         confronto_riquadro(rhr_ora, rhr_prima, lambda x: f"{num(x)} bpm", meglio="basso"), unita="bpm")
+if GIORNI == 1:
+    sotto_battito = tr("Più basso = più riposato", "Lower = more rested")
+else:
+    minimo = ritaglia(gio, "battito_riposo", INIZIO, FINE).min()
+    sotto_battito = (tr("Il più basso del periodo", "Lowest in the period") + f": <b>{num(minimo)} bpm</b>") if pd.notna(minimo) \
+        else tr("Più basso = più riposato", "Lower = more rested")
+riquadro(k[4], tr("Battito a riposo", "Resting heart rate"), "battito_riposo", num(rhr_ora), SABBIA if rhr_ora else GRIGIO,
+         sotto_battito, unita="bpm")
 
-riquadro(k[5], "VO2 max", "vo2max", num(vo2_ora, 1), BLU if vo2_ora else GRIGIO,
-         confronto_riquadro(vo2_ora, vo2_prima, lambda x: num(x, 1), decimali=1), unita="ml/kg/min")
+eta = forma[["eta_fitness"]].loc[:FINE].dropna() if not forma.empty else pd.DataFrame()
+riquadro(k[5], "VO2 max", "vo2max", num(vo2_ora, 1), SABBIA if vo2_ora else GRIGIO,
+         (tr("Età fitness", "Fitness age") + f": <b>{num(eta['eta_fitness'].iloc[-1], 1)} " + tr("anni", "years") + "</b>")
+         if len(eta) else tr("Più alto = più in forma", "Higher = fitter"),
+         unita="ml/kg/min")
 
 st.write("")
 
