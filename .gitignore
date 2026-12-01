@@ -16,6 +16,7 @@
 !/export.py
 !/garmin_client.py
 !/impostazioni.py
+!/giorno.py
 !/avvia.py
 !/avvia.sh
 !/Avvia Garmin Dashboard.bat

@@ -293,30 +293,56 @@ def chiedi(client, tipo, da, a):
     raise ValueError(tipo)
 
 
-def scarica_giornalieri(client, conn, primo_giorno):
+GIORNI_INIZIALI = 60       # al primo avvio: ultimi 60 giorni (bastano per le viste 1, 7 e 30 giorni)
+TIPI_BASE = ["sonno", "hrv", "giornaliero", "vo2max", "attivita"]
+
+
+def leggi_data(conn, chiave):
+    valore = db.leggi_meta(conn, chiave)
+    return date.fromisoformat(valore) if valore else None
+
+
+def intervalli(conn, nome, dal):
+    """Quali intervalli di date scaricare per un tipo di dato.
+    Ogni tipo ricorda nei meta il primo giorno coperto (copertura_<nome>) e l'ultimo (scaricato_<nome>):
+      - "indietro": se ora serve un periodo più vecchio (es. vista 1 anno), da 'dal' al giorno prima della copertura;
+      - "avanti": dagli ultimi giorni già scaricati (meno 3, Garmin aggiorna in ritardo) fino a oggi."""
+    copertura, fatto = leggi_data(conn, f"copertura_{nome}"), leggi_data(conn, f"scaricato_{nome}")
+    if copertura is None or fatto is None:
+        return [(dal, OGGI)]
+    risultato = []
+    if dal < copertura:
+        risultato.append((dal, copertura - timedelta(days=1)))
+    risultato.append((max(copertura, fatto - timedelta(days=GIORNI_DA_RISCARICARE)), OGGI))
+    return risultato
+
+
+def segna_fatto(conn, nome, da, a):
+    """Aggiorna nei meta il periodo coperto da un tipo di dato."""
+    copertura, fatto = leggi_data(conn, f"copertura_{nome}"), leggi_data(conn, f"scaricato_{nome}")
+    db.scrivi_meta(conn, f"copertura_{nome}", min(copertura or da, da).isoformat())
+    db.scrivi_meta(conn, f"scaricato_{nome}", max(fatto or a, a).isoformat())
+
+
+def scarica_giornalieri(client, conn, dal):
     for tipo, giorni in BLOCCO.items():
-        # Ripartiamo dall'ultimo giorno scaricato (meno qualche giorno), o dall'inizio dello storico
-        fatto_fino = db.leggi_meta(conn, f"scaricato_{tipo}")
-        da = (date.fromisoformat(fatto_fino) - timedelta(days=GIORNI_DA_RISCARICARE)) if fatto_fino else primo_giorno
-        da = max(da, primo_giorno)
-        pezzi = list(blocchi(da, OGGI, giorni))
+        pezzi = [pezzo for da, a in intervalli(conn, tipo, dal) for pezzo in blocchi(da, a, giorni)]
         for n, (inizio, fine) in enumerate(pezzi, 1):
             tabella, righe = chiedi(client, tipo, inizio, fine)
             db.salva(conn, tabella, righe)
-            db.scrivi_meta(conn, f"scaricato_{tipo}", fine.isoformat())
+            segna_fatto(conn, tipo, inizio, fine)
             scrivi(f"  {tipo:12} [{n}/{len(pezzi)}] {inizio} → {fine}: {len(righe)} " + tr("giorni", "days"))
             progresso(conn, tipo, n, len(pezzi))
 
 
-def scarica_eta_fitness(client, conn, primo_giorno):
-    """L'età fitness si chiede un giorno alla volta. Per lo storico lontano ne prendiamo
+def scarica_eta_fitness(client, conn, dal):
+    """L'età fitness si chiede un giorno alla volta. Per i periodi lontani ne prendiamo
     una a settimana (il lunedì): cambia lentamente. Gli ultimi 14 giorni li prendiamo tutti."""
-    fatto_fino = db.leggi_meta(conn, "scaricato_eta_fitness")
-    da = (date.fromisoformat(fatto_fino) - timedelta(days=GIORNI_DA_RISCARICARE)) if fatto_fino else primo_giorno
-    da = max(da, primo_giorno)
-    tutti = [da + timedelta(days=i) for i in range((OGGI - da).days + 1)]
     recenti = OGGI - timedelta(days=14)
-    giorni = [g for g in tutti if g >= recenti or g.weekday() == 0]
+    giorni = []
+    for da, a in intervalli(conn, "eta_fitness", dal):
+        giorni += [g for g in (da + timedelta(days=i) for i in range((a - da).days + 1))
+                   if g >= recenti or g.weekday() == 0]
     for n, g in enumerate(giorni, 1):
         r = client.get(f"/fitnessage-service/fitnessage/v2/{g.isoformat()}")
         e = r.json() if r.status_code == 200 and r.content else {}
@@ -325,7 +351,7 @@ def scarica_eta_fitness(client, conn, primo_giorno):
                                       "eta_fitness": round(e["fitnessAge"], 1),
                                       "eta_raggiungibile": round(e["achievableFitnessAge"], 1)
                                       if e.get("achievableFitnessAge") is not None else None}])
-        db.scrivi_meta(conn, "scaricato_eta_fitness", g.isoformat())
+        segna_fatto(conn, "eta_fitness", g, g)
         progresso(conn, "eta_fitness", n, len(giorni))
         if n % 10 == 0 or n == len(giorni):
             scrivi(tr("  età fitness  ", "  fitness age  ") + f"[{n}/{len(giorni)}] " + tr("fino al", "up to") + f" {g}")
@@ -334,27 +360,25 @@ def scarica_eta_fitness(client, conn, primo_giorno):
 # ======================================================================
 # 4. ATTIVITÀ E FILE .FIT
 # ======================================================================
-def scarica_attivita(client, conn):
-    """Al primo avvio scarica tutte le attività; dopo, solo quelle dagli ultimi giorni."""
-    fatto_fino = db.leggi_meta(conn, "scaricato_attivita")
-    filtro = {}
-    if fatto_fino:
-        filtro["startDate"] = (date.fromisoformat(fatto_fino) - timedelta(days=GIORNI_DA_RISCARICARE)).isoformat()
-    pagina, PAGINA, totale = 0, 100, 0   # Garmin dà al massimo 100 attività per chiamata
-    while True:
-        r = client.get("/activitylist-service/activities/search/activities",
-                       {"start": pagina, "limit": PAGINA, **filtro})
-        if r.status_code != 200:
-            scrivi(tr(f"  attività: errore HTTP {r.status_code}, mi fermo qui", f"  activities: HTTP error {r.status_code}, stopping here"))
-            break
-        lista = r.json()
-        db.salva(conn, "attivita", [riga_attivita(a) for a in lista])
-        totale += len(lista)
-        progresso(conn, "attivita", totale, totale + (PAGINA if len(lista) == PAGINA else 0))
-        if len(lista) < PAGINA:
-            break
-        pagina += PAGINA
-    db.scrivi_meta(conn, "scaricato_attivita", OGGI.isoformat())
+def scarica_attivita(client, conn, dal):
+    """Scarica le attività nei periodi che mancano (indietro e/o avanti)."""
+    totale = 0
+    for da, a in intervalli(conn, "attivita", dal):
+        pagina, PAGINA = 0, 100   # Garmin dà al massimo 100 attività per chiamata
+        while True:
+            r = client.get("/activitylist-service/activities/search/activities",
+                           {"start": pagina, "limit": PAGINA, "startDate": da.isoformat(), "endDate": a.isoformat()})
+            if r.status_code != 200:
+                scrivi(tr(f"  attività: errore HTTP {r.status_code}, mi fermo qui", f"  activities: HTTP error {r.status_code}, stopping here"))
+                return
+            lista = r.json()
+            db.salva(conn, "attivita", [riga_attivita(x) for x in lista])
+            totale += len(lista)
+            progresso(conn, "attivita", totale, totale + (PAGINA if len(lista) == PAGINA else 0))
+            if len(lista) < PAGINA:
+                break
+            pagina += PAGINA
+        segna_fatto(conn, "attivita", da, a)
     scrivi(tr(f"  attività: {totale} scaricate/aggiornate", f"  activities: {totale} downloaded/updated"))
 
 
@@ -369,7 +393,7 @@ def leggi_recupero(percorso_fit):
 
 
 def scarica_fit(client, conn, primo_giorno):
-    """Per le attività da 'primo_giorno' in poi, scarica il .FIT e legge il tempo di recupero."""
+    """Per le attività da 'primo_giorno' in poi (il periodo scaricato), scarica il .FIT e legge il tempo di recupero."""
     CARTELLA_FIT.mkdir(parents=True, exist_ok=True)
     da_fare = conn.execute("SELECT id, data FROM attivita WHERE fit_letto=0 AND data>=? ORDER BY data",
                            (primo_giorno.isoformat(),)).fetchall()
@@ -414,12 +438,16 @@ def riepilogo(conn):
 
 
 def main():
-    # --fase base  : storico, dati giornalieri e attività (pochi minuti: serve per aprire la dashboard)
+    # --fase base  : dati giornalieri e attività (pochi minuti: serve per aprire la dashboard)
     # --fase extra : età fitness e file .FIT per il tempo di recupero (può durare a lungo, va in background)
     # --fase tutto : entrambe (predefinito; è quello che usa l'aggiornamento automatico)
+    # --dal AAAA-MM-GG : primo giorno da avere (per esempio per la vista 1 anno). Senza, al primo
+    #                    avvio prende gli ultimi 60 giorni e poi aggiorna solo i giorni nuovi.
     parser = argparse.ArgumentParser()
     parser.add_argument("--fase", choices=["base", "extra", "tutto"], default="tutto")
-    fase = parser.parse_args().fase
+    parser.add_argument("--dal", default=None)
+    argomenti = parser.parse_args()
+    fase = argomenti.fase
 
     if sync_in_corso():
         scrivi(tr("Una sincronizzazione è già in corso: aspetta che finisca.", "A sync is already running: wait for it to finish."))
@@ -433,39 +461,50 @@ def main():
         # 0. Aggiornamento del database: dalla versione 3 si salvano le ore di orologio indossato,
         #    quindi riscarichiamo una volta i riepiloghi giornalieri (poche chiamate)
         if db.leggi_meta(conn, "versione_schema") != "3":
-            conn.execute("DELETE FROM meta WHERE chiave='scaricato_giornaliero'")
+            conn.execute("DELETE FROM meta WHERE chiave IN ('scaricato_giornaliero', 'copertura_giornaliero')")
             conn.commit()
             db.scrivi_meta(conn, "versione_schema", "3")
+        # Database delle versioni precedenti (che scaricavano tutto lo storico): ricordiamo cosa c'è già
+        vecchio_inizio = db.leggi_meta(conn, "primo_giorno_giornaliero")
+        if vecchio_inizio:
+            for nome in TIPI_BASE + ["eta_fitness"]:
+                if db.leggi_meta(conn, f"scaricato_{nome}") and not db.leggi_meta(conn, f"copertura_{nome}"):
+                    db.scrivi_meta(conn, f"copertura_{nome}", db.leggi_meta(conn, "prima_attivita")
+                                   if nome == "attivita" and db.leggi_meta(conn, "prima_attivita") else vecchio_inizio)
+            if not db.leggi_meta(conn, "copertura_dal"):
+                db.scrivi_meta(conn, "copertura_dal", vecchio_inizio)
 
-        # 1. Limiti dello storico (solo la prima volta)
-        if fase != "extra":
-            progresso(conn, "storico", 0, 1)
-        if not db.leggi_meta(conn, "primo_giorno_giornaliero"):
-            db.scrivi_meta(conn, "primo_giorno_giornaliero", cerca_primo_giorno(client).isoformat())
-        if not db.leggi_meta(conn, "prima_attivita"):
-            db.scrivi_meta(conn, "prima_attivita", cerca_prima_attivita(client).isoformat())
-        primo = date.fromisoformat(db.leggi_meta(conn, "primo_giorno_giornaliero"))
-        scrivi(tr("Dati giornalieri dal", "Daily data from") + f" {primo}, "
-               + tr("attività dal", "activities from") + f" {db.leggi_meta(conn, 'prima_attivita')}")
-
-        if fase != "extra":
-            progresso(conn, "storico", 1, 1)
+        # 1. Da quale giorno servono i dati
+        copertura = leggi_data(conn, "copertura_dal")
+        if argomenti.dal:
+            dal = date.fromisoformat(argomenti.dal)
+        elif copertura:
+            dal = copertura
+        else:
+            dal = OGGI - timedelta(days=GIORNI_INIZIALI - 1)
+        if copertura:
+            dal = min(dal, copertura)
+        scrivi(tr(f"Dati dal {dal} a oggi", f"Data from {dal} to today"))
 
         # 2. Dati giornalieri e attività (fase base)
         if fase in ("base", "tutto"):
             scrivi(tr("\nDati giornalieri:", "\nDaily data:"))
-            scarica_giornalieri(client, conn, primo)
+            scarica_giornalieri(client, conn, dal)
             scrivi(tr("\nAttività:", "\nActivities:"))
-            scarica_attivita(client, conn)
+            scarica_attivita(client, conn, dal)
+            # Periodo coperto da TUTTI i tipi di dato
+            coperture = [leggi_data(conn, f"copertura_{nome}") for nome in TIPI_BASE]
+            db.scrivi_meta(conn, "copertura_dal", max(c for c in coperture if c).isoformat())
             db.scrivi_meta(conn, "base_completata", "1")
             db.scrivi_meta(conn, "ultimo_sync", datetime.now().strftime("%Y-%m-%d %H:%M"))
 
         # 3. Età fitness e .FIT (fase extra)
         if fase in ("extra", "tutto"):
+            copertura = leggi_data(conn, "copertura_dal") or dal
             scrivi(tr("\nEtà fitness:", "\nFitness age:"))
-            scarica_eta_fitness(client, conn, primo)
+            scarica_eta_fitness(client, conn, copertura)
             scrivi(tr("\nFile .FIT (tempo di recupero):", "\n.FIT files (recovery time):"))
-            scarica_fit(client, conn, primo)
+            scarica_fit(client, conn, copertura)
             db.scrivi_meta(conn, "ultimo_sync", datetime.now().strftime("%Y-%m-%d %H:%M"))
 
         db.scrivi_meta(conn, "progresso", "completato")

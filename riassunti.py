@@ -28,6 +28,7 @@ class Periodo:
     prec_inizio: pd.Timestamp
     prec_fine: pd.Timestamp
     giorni: int
+    grezzi: dict = None        # dati originali (servono nella vista di un giorno)
 
 
 # ----------------------------------------------------------------------
@@ -54,7 +55,8 @@ def dal_al(da, a):
 
 def nome_precedente(p):
     """'nei 30 giorni precedenti (02/10–31/10)'"""
-    testo = {7: tr("nei 7 giorni precedenti", "in the previous 7 days"),
+    testo = {1: tr("il giorno prima", "the day before"),
+             7: tr("nei 7 giorni precedenti", "in the previous 7 days"),
              30: tr("nei 30 giorni precedenti", "in the previous 30 days"),
              90: tr("nei 3 mesi precedenti", "in the previous 3 months"),
              365: tr("nell'anno precedente", "in the previous year")}[p.giorni]
@@ -442,4 +444,233 @@ def attivita(p):
     if len(escluse):
         frasi.append(tr(f"{len(escluse)} attività con dati impossibili (per esempio una corsa a velocità da auto) sono escluse dai calcoli.",
                         f"{len(escluse)} activities with impossible data (for example a run at car speed) are left out of calculations."))
+    return frasi
+
+
+# ======================================================================
+# VISTA "1 GIORNO"
+# Il giorno è p.fine. I valori del giorno sono quelli originali (p.grezzi), il confronto
+# è con la media dei 7 giorni precedenti (solo giorni/notti validi).
+# ======================================================================
+def _giorno(p):
+    return p.fine
+
+
+def _valore(p, tabella, colonna):
+    df = (p.grezzi or p.dati)[tabella]
+    g = _giorno(p)
+    if df.empty or colonna not in df.columns or g not in df.index:
+        return None
+    v = df.loc[g, colonna]
+    return None if pd.isna(v) else v
+
+
+def _media7(p, tabella, colonna):
+    df = p.dati[tabella]
+    g = _giorno(p)
+    if df.empty or colonna not in df.columns:
+        return None
+    return media(df[colonna].reindex(pd.date_range(g - pd.Timedelta(days=7), g - pd.Timedelta(days=1))))
+
+
+def _confronto7(p, ora, prima, formato, soglia, meglio="alto", unita_diff=None):
+    g = _giorno(p)
+    periodo = intervallo(g - pd.Timedelta(days=7), g - pd.Timedelta(days=1))
+    if ora is None or prima is None:
+        return ""
+    diff = ora - prima
+    inizio = tr(f"La media dei 7 giorni prima ({periodo}) era {formato(prima)}",
+                f"The average of the previous 7 days ({periodo}) was {formato(prima)}")
+    if abs(diff) <= soglia:
+        return inizio + tr(": praticamente uguale.", ": practically the same.")
+    quanto = (unita_diff or formato)(abs(diff))
+    frase = inizio + tr(f", quindi questa volta sono {quanto} {'in più' if diff > 0 else 'in meno'}",
+                        f", so this time it is {quanto} {'more' if diff > 0 else 'less'}")
+    if meglio:
+        buono = (diff > 0) == (meglio == "alto")
+        frase += tr(", meglio del solito" if buono else ", peggio del solito", ", better than usual" if buono else ", worse than usual")
+    return frase + "."
+
+
+def _nota_giornata(p):
+    """Avviso se la giornata è in corso o se l'orologio è stato tolto a lungo."""
+    g = _giorno(p)
+    if g == pd.Timestamp.today().normalize():
+        return tr("La giornata è ancora in corso: passi, stress e Body Battery cresceranno.",
+                  "The day is still in progress: steps, stress and Body Battery will keep changing.")
+    ore, totali = _valore(p, "giornaliero", "ore_indossato"), _valore(p, "giornaliero", "ore_giornata")
+    if ore is not None and totali and totali - ore > metrics.MAX_ORE_SENZA_OROLOGIO:
+        return tr(f"Quel giorno l'orologio è rimasto senza misurare per circa {num(totali - ore)} ore: i numeri sono parziali.",
+                  f"That day the watch went unmeasured for about {num(totali - ore)} hours: the numbers are partial.")
+    return None
+
+
+def sonno_giorno(p):
+    tot = _valore(p, "sonno", "totale_min")
+    if tot is None:
+        return [tr("Nessun sonno registrato per questa notte (forse l'orologio non era al polso).",
+                   "No sleep recorded for this night (maybe the watch was not on your wrist).")]
+    frasi = []
+    inizio, fine = _valore(p, "sonno", "ora_inizio"), _valore(p, "sonno", "ora_fine")
+    frasi.append(tr(f"Hai dormito <b>{ore_min(tot)}</b>" + (f", dalle {inizio} alle {fine}." if inizio and fine else "."),
+                    f"You slept <b>{ore_min(tot)}</b>" + (f", from {inizio} to {fine}." if inizio and fine else ".")))
+    frasi.append(_confronto7(p, tot, _media7(p, "sonno", "totale_min"), ore_min, soglia=4, unita_diff=minuti_testo))
+    punti = _valore(p, "sonno", "punteggio")
+    if punti is not None:
+        giudizio = (tr("ottimo", "excellent") if punti >= 90 else tr("buono", "good") if punti >= 80
+                    else tr("discreto", "fair") if punti >= 60 else tr("scarso", "poor"))
+        frasi.append(tr(f"Punteggio del sonno <b>{num(punti)}/100</b>, cioè {giudizio}. ", f"Sleep score <b>{num(punti)}/100</b>, which is {giudizio}. ")
+                     + _confronto7(p, punti, _media7(p, "sonno", "punteggio"), lambda x: f"{num(x)}/100", soglia=1,
+                                   unita_diff=lambda d: tr(f"{num(d)} punti", f"{num(d)} points")))
+    prof, rem, sveglio = _valore(p, "sonno", "profondo_min"), _valore(p, "sonno", "rem_min"), _valore(p, "sonno", "sveglio_min")
+    if prof is not None and rem is not None:
+        frasi.append(tr(f"Profondo {ore_min(prof)} ({num(100 * prof / tot)}%, di solito 16–33%), REM {ore_min(rem)} "
+                        f"({num(100 * rem / tot)}%, di solito 21–31%), sveglio {num(sveglio or 0)} minuti.",
+                        f"Deep {ore_min(prof)} ({num(100 * prof / tot)}%, usually 16-33%), REM {ore_min(rem)} "
+                        f"({num(100 * rem / tot)}%, usually 21-31%), awake {num(sveglio or 0)} minutes."))
+    fabb = _valore(p, "sonno", "fabbisogno_min")
+    if fabb:
+        frasi.append(tr(f"Garmin stimava che ti servissero {ore_min(fabb)}: " + ("li hai raggiunti." if tot >= fabb else f"ti sono mancati {round(fabb - tot)} minuti."),
+                        f"Garmin estimated you needed {ore_min(fabb)}: " + ("you reached it." if tot >= fabb else f"you were {round(fabb - tot)} minutes short.")))
+    return [f for f in frasi if f]
+
+
+def hrv_giorno(p, intraday):
+    h = (intraday or {}).get("hrv") or {}
+    riepilogo = h.get("hrvSummary") or {}
+    media_notte = riepilogo.get("lastNightAvg")
+    if not media_notte:
+        return [tr("Nessuna HRV per questa notte.", "No HRV for this night.")]
+    base = riepilogo.get("baseline") or {}
+    frasi = [tr(f"HRV media della notte <b>{media_notte} ms</b>, picco {riepilogo.get('lastNight5MinHigh', '—')} ms "
+                f"({len(h.get('hrvReadings') or [])} letture, una ogni 5 minuti).",
+                f"Overnight average HRV <b>{media_notte} ms</b>, peak {riepilogo.get('lastNight5MinHigh', '—')} ms "
+                f"({len(h.get('hrvReadings') or [])} readings, one every 5 minutes).")]
+    if base.get("balancedLow"):
+        dentro = base["balancedLow"] <= media_notte <= base["balancedUpper"]
+        sopra = media_notte > base["balancedUpper"]
+        frasi.append(tr(f"La tua fascia normale è {base['balancedLow']}–{base['balancedUpper']} ms: "
+                        + ("sei dentro, recupero normale." if dentro else "sei sopra, molto ben recuperato." if sopra
+                           else "sei sotto, il corpo sta recuperando meno del solito."),
+                        f"Your normal range is {base['balancedLow']}-{base['balancedUpper']} ms: "
+                        + ("you are inside it, normal recovery." if dentro else "you are above it, very well recovered." if sopra
+                           else "you are below it, your body is recovering less than usual.")))
+    frasi.append(_confronto7(p, media_notte, _media7(p, "hrv", "media_notte_ms"), lambda x: f"{num(x)} ms", soglia=1))
+    return [f for f in frasi if f]
+
+
+def battito_giorno(p, intraday):
+    fc = (intraday or {}).get("battito") or {}
+    riposo = fc.get("restingHeartRate") or _valore(p, "giornaliero", "battito_riposo")
+    if not riposo:
+        return [tr("Nessun dato di battito per questo giorno.", "No heart rate data for this day.")]
+    frasi = [tr(f"Battito a riposo <b>{riposo} bpm</b>; durante la giornata da {fc.get('minHeartRate', '—')} a {fc.get('maxHeartRate', '—')} bpm.",
+                f"Resting heart rate <b>{riposo} bpm</b>; during the day from {fc.get('minHeartRate', '—')} to {fc.get('maxHeartRate', '—')} bpm."),
+             _confronto7(p, riposo, _media7(p, "giornaliero", "battito_riposo"), lambda x: f"{num(x)} bpm", soglia=0.5, meglio="basso")]
+    media7 = _media7(p, "giornaliero", "battito_riposo")
+    if media7 is not None and riposo >= media7 + 5:
+        frasi.append(tr("Il battito a riposo è 5 o più sopra il solito: spesso succede con stanchezza, notte corta, alcol o un malanno in arrivo.",
+                        "Resting heart rate is 5 or more above usual: this often happens with fatigue, a short night, alcohol or an illness coming."))
+    frasi.append(tr("Nel grafico vedi il battito ogni 2 minuti: i picchi sono attività o momenti di sforzo.",
+                    "The chart shows heart rate every 2 minutes: peaks are activities or moments of effort."))
+    nota = _nota_giornata(p)
+    return [f for f in frasi + [nota] if f]
+
+
+def body_battery_stress_giorno(p, intraday):
+    bb_max, bb_min = _valore(p, "giornaliero", "bb_max"), _valore(p, "giornaliero", "bb_min")
+    frasi = []
+    if bb_max is not None:
+        frasi.append(tr(f"Body Battery: massimo <b>{num(bb_max)}</b>, minimo {num(bb_min)}"
+                        f" (ricaricata {num(_valore(p, 'giornaliero', 'bb_caricata'))}, consumata {num(_valore(p, 'giornaliero', 'bb_scaricata'))}).",
+                        f"Body Battery: high <b>{num(bb_max)}</b>, low {num(bb_min)}"
+                        f" (charged {num(_valore(p, 'giornaliero', 'bb_caricata'))}, drained {num(_valore(p, 'giornaliero', 'bb_scaricata'))})."))
+        frasi.append(_confronto7(p, bb_max, _media7(p, "giornaliero", "bb_max"), num, soglia=1,
+                                 unita_diff=lambda d: tr(f"{num(d)} punti", f"{num(d)} points")))
+    eventi = ((intraday or {}).get("body_battery") or {}).get("bodyBatteryActivityEvent") or []
+    if eventi:
+        nomi = {"SLEEP": ("sonno", "sleep"), "ACTIVITY": ("attività", "activity"), "NAP": ("sonnellino", "nap"),
+                "RECOVERY": ("recupero", "recovery"), "STRESS": ("stress", "stress")}
+        parti = [f"{tr(*nomi.get(e.get('eventType'), (e.get('eventType', '?').lower(),) * 2))} "
+                 f"{'+' if (e.get('bodyBatteryImpact') or 0) >= 0 else ''}{e.get('bodyBatteryImpact', 0)}" for e in eventi]
+        frasi.append(tr("Cosa l'ha cambiata: ", "What changed it: ") + ", ".join(parti) + ".")
+    stress = _valore(p, "giornaliero", "stress_medio")
+    if stress is not None:
+        giudizio = (tr("molto rilassato", "very relaxed") if stress <= 25 else tr("buono", "good") if stress <= 35
+                    else tr("moderato", "moderate") if stress <= 50 else tr("alto", "high"))
+        frasi.append(tr(f"Stress medio <b>{num(stress)}</b>, cioè {giudizio}: {num(_valore(p, 'giornaliero', 'stress_riposo_pct'))}% del tempo in riposo, "
+                        f"{num(_valore(p, 'giornaliero', 'stress_alto_pct'))}% con stress alto.",
+                        f"Average stress <b>{num(stress)}</b>, which is {giudizio}: {num(_valore(p, 'giornaliero', 'stress_riposo_pct'))}% of the time at rest, "
+                        f"{num(_valore(p, 'giornaliero', 'stress_alto_pct'))}% with high stress."))
+    nota = _nota_giornata(p)
+    return [f for f in frasi + [nota] if f] or [tr("Nessun dato per questo giorno.", "No data for this day.")]
+
+
+def carico_giorno(p):
+    c = p.dati["carichi"]
+    g = _giorno(p)
+    if c.empty or g not in c.index:
+        return [tr("Nessun dato di carico.", "No training load data.")]
+    riga = c.loc[g]
+    frasi = [tr(f"Carico di allenamento del giorno: <b>{num(riga['carico'])}</b>"
+                + (" (giorno di riposo)." if riga["carico"] == 0 else "."),
+                f"Training load of the day: <b>{num(riga['carico'])}</b>" + (" (rest day)." if riga["carico"] == 0 else "."))]
+    if pd.notna(riga["acwr"]):
+        frasi.append(tr(f"Rapporto acuto/cronico (ACWR) <b>{num(riga['acwr'], 2)}</b>, zona «<b>{metrics.etichetta(riga['zona_acwr'])}</b>»: ",
+                        f"Acute:chronic ratio (ACWR) <b>{num(riga['acwr'], 2)}</b>, zone '<b>{metrics.etichetta(riga['zona_acwr'])}</b>': ")
+                     + tr(*SPIEGAZIONE_ZONA[riga["zona_acwr"]]))
+    frasi.append(tr("Il grafico mostra gli ultimi 30 giorni, per vedere come ci sei arrivato.",
+                    "The chart shows the last 30 days, to see how you got here."))
+    return frasi
+
+
+def vo2max_giorno(p):
+    forma = p.dati["forma"]
+    v = forma["vo2max"].loc[:_giorno(p)].dropna() if not forma.empty else pd.Series(dtype=float)
+    if v.empty:
+        return [tr("Nessun VO2 max registrato.", "No VO2 max recorded.")]
+    frasi = [tr(f"Ultimo VO2 max: <b>{num(v.iloc[-1], 1)}</b> (aggiornato il {data_breve(v.index[-1])}).",
+                f"Latest VO2 max: <b>{num(v.iloc[-1], 1)}</b> (updated on {data_breve(v.index[-1])}).")]
+    tendenza, variazione = metrics.tendenza_vo2(forma, _giorno(p))
+    if tendenza:
+        frasi.append(tr(f"Nelle ultime 4 settimane è <b>{metrics.etichetta(tendenza)}</b> ({num(variazione, 1)}).",
+                        f"Over the last 4 weeks it is <b>{metrics.etichetta(tendenza)}</b> ({num(variazione, 1)})."))
+    frasi.append(tr("Il grafico mostra gli ultimi 60 giorni.", "The chart shows the last 60 days."))
+    return frasi
+
+
+def passi_giorno(p):
+    passi = _valore(p, "giornaliero", "passi")
+    if passi is None:
+        return [tr("Nessun dato di passi per questo giorno.", "No step data for this day.")]
+    obiettivo = _valore(p, "giornaliero", "obiettivo_passi")
+    frasi = [tr(f"<b>{num(passi)} passi</b>" + (f" su un obiettivo di {num(obiettivo)}: " + ("raggiunto." if passi >= obiettivo else f"ne mancano {num(obiettivo - passi)}.") if obiettivo else "."),
+                f"<b>{num(passi)} steps</b>" + (f" out of a goal of {num(obiettivo)}: " + ("reached." if passi >= obiettivo else f"{num(obiettivo - passi)} to go.") if obiettivo else ".")),
+             _confronto7(p, passi, _media7(p, "giornaliero", "passi"), num, soglia=200,
+                         unita_diff=lambda d: tr(f"{num(d)} passi", f"{num(d)} steps"))]
+    mod, vig = _valore(p, "giornaliero", "minuti_moderati") or 0, _valore(p, "giornaliero", "minuti_intensi") or 0
+    frasi.append(tr(f"Minuti intensi: {num(mod)} moderati e {num(vig)} vigorosi (che contano doppio).",
+                    f"Intensity minutes: {num(mod)} moderate and {num(vig)} vigorous (which count double)."))
+    nota = _nota_giornata(p)
+    return [f for f in frasi + [nota] if f]
+
+
+def attivita_giorno(p):
+    a = p.dati["attivita"]
+    del_giorno = a[a["data"] == _giorno(p)]
+    if del_giorno.empty:
+        return [tr("Nessuna attività registrata in questo giorno.", "No activities recorded on this day.")]
+    frasi = []
+    for _, x in del_giorno.sort_values("inizio").iterrows():
+        tipo = traduci(TIPI_ATTIVITA, x["tipo"])
+        f = f"<b>{tipo}</b>: {ore_min(x['durata_s'] / 60)}"
+        if x["distanza_m"] and x["distanza_m"] > 0:
+            f += f", {num(x['distanza_m'] / 1000, 1)} km"
+        if pd.notna(x["battito_medio"]):
+            f += tr(f", battito medio {num(x['battito_medio'])}", f", average heart rate {num(x['battito_medio'])}")
+        if pd.notna(x["carico"]):
+            f += tr(f", carico {num(x['carico'])}", f", load {num(x['carico'])}")
+        if pd.notna(x["recupero_min"]):
+            f += tr(f", recupero stimato {num(x['recupero_min'] / 60)} ore", f", estimated recovery {num(x['recupero_min'] / 60)} hours")
+        frasi.append(f + ".")
     return frasi

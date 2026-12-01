@@ -24,14 +24,14 @@ ufficiale. Interfaccia in italiano o inglese. Si può usare in due modi:
 | Da installare | niente (funziona anche dal telefono) | Python 3.10+ |
 | Chiave API | resta solo in memoria durante la visita | salvata solo sul tuo computer |
 | Dati | sul server del sito solo per la visita, cancellati entro 6 ore | restano sul tuo computer |
-| Ogni volta che lo apri | riscarica i dati (circa 2 minuti) | si apre subito |
+| Ogni volta che lo apri | riscarica gli ultimi 60 giorni (circa 20 secondi) | si apre subito |
 | Tempo di recupero (.FIT) | no (troppo lento per una visita) | sì |
 
 ### Versione web (la più semplice)
 
 1. Apri il sito: **https://garmin-personal-dashboard.streamlit.app**
 2. Scegli la lingua, incolla la tua **Garmin Connect Personal API key** e premi "Collega e scarica i miei dati".
-3. Dopo circa 2 minuti si apre la dashboard. Per uscire: **Impostazioni**, **Esci e cancella i miei dati**.
+3. Dopo circa 20 secondi si apre la dashboard. Per uscire: **Impostazioni**, **Esci e cancella i miei dati**.
 
 La chiave non viene salvata su disco: resta in memoria finché la pagina è aperta. I dati scaricati restano sul
 server solo per la visita e vengono cancellati entro 6 ore (o subito, se premi "Esci"). Il sito è ospitato da
@@ -70,7 +70,7 @@ addormenta": al primo accesso basta premere il pulsante per risvegliarlo.
 3. La **prima volta** il programma si prepara da solo (qualche minuto: installa le librerie che gli servono),
    poi si apre nel browser.
 4. **Incolla la tua API key** e premi "Collega e scarica i miei dati". La chiave viene controllata subito con Garmin.
-5. Una barra mostra il **download dello storico** (di solito pochi minuti). Alla fine si apre la dashboard.
+5. Una barra mostra il **download degli ultimi 60 giorni** (pochi secondi). Alla fine si apre la dashboard.
    Due cose più lente (età fitness e tempo di recupero dai file .FIT) continuano in background:
    puoi già usare la dashboard, un avviso in alto ti dice quando hanno finito.
 
@@ -86,7 +86,13 @@ Basta farlo una volta.
 
 ### Cosa trovi nella dashboard
 
-- Periodi selezionabili: 7 giorni, 30 giorni, 3 mesi, 1 anno.
+- Periodi selezionabili: **1 giorno** (quello che vedi all'apertura), 7 giorni, 30 giorni, 3 mesi, 1 anno.
+- All'inizio vengono scaricati solo gli ultimi 60 giorni, che bastano per 1, 7 e 30 giorni (confronti compresi).
+  Quando scegli 3 mesi o 1 anno, il programma scarica in quel momento i dati mancanti (una volta sola).
+- Vista di **1 giorno**: fasi del sonno della notte, HRV ogni 5 minuti, battito ogni 2 minuti, Body Battery della
+  giornata, passi rispetto all'obiettivo e attività del giorno. Con il calendario scegli il giorno da vedere.
+- Per ogni grafico una riga: a sinistra le spiegazioni dei termini (si aprono con un clic), al centro il grafico,
+  a destra il riassunto in parole semplici.
 - Sonno, HRV, battito a riposo, Body Battery e stress, carico di allenamento, VO2 max, passi, attività.
 - Sotto ogni grafico un riassunto in parole semplici, con confronti espliciti con il periodo precedente.
 - Un'icona (i) accanto a ogni termine tecnico, con una spiegazione semplice.
@@ -145,7 +151,8 @@ copia `.env.example` in `.env` e inserisci la chiave, poi:
 .venv/bin/python export.py --periodo 30 --formato xlsx
 ```
 
-`sync.py` accetta `--fase base` (dati giornalieri e attività), `--fase extra` (età fitness e .FIT) o `--fase tutto` (predefinito).
+`sync.py` accetta `--fase base` (dati giornalieri e attività), `--fase extra` (età fitness e .FIT) o `--fase tutto` (predefinito),
+e `--dal AAAA-MM-GG` per scaricare da una certa data (senza, la prima volta prende gli ultimi 60 giorni e poi solo i giorni nuovi).
 
 **Aggiornamento automatico ogni giorno.** Su Mac crea `~/Library/LaunchAgents/garmin.dashboard.sync.plist`
 (sostituisci `/PERCORSO/garmin-personal-dashboard` con la cartella del programma) e attivalo con
@@ -184,6 +191,7 @@ Su Windows: Utilità di pianificazione, programma `.venv\Scripts\python.exe`, ar
 | `app.py` | la dashboard (Streamlit + Plotly), con le schermate della chiave e del caricamento |
 | `sync.py` | scarica i dati da Garmin nel database locale `data/garmin.db` |
 | `garmin_client.py` | accesso alla Personal API: token, verifica della chiave, pause, gestione del 429 |
+| `giorno.py` | dati dentro la giornata per la vista di 1 giorno (battito, HRV, Body Battery) |
 | `impostazioni.py` | salvataggio della chiave e della lingua nel file `.env` |
 | `db.py` | schema del database e funzioni per leggere e scrivere |
 | `metrics.py` | formule e parametri: giorni senza orologio, carico, ACWR, stato di forma |
@@ -200,7 +208,7 @@ A Grafana-style dashboard for your own Garmin data, built **only** with the offi
 Personal API. Interface in Italian or English. Two ways to use it:
 
 - **Website (easiest)**: open **https://garmin-personal-dashboard.streamlit.app**, choose English, paste your key and press "Connect and download my data".
-  After about 2 minutes the dashboard opens. The key is not saved to disk (it stays in memory while the page is open);
+  After about 20 seconds the dashboard opens. The key is not saved to disk (it stays in memory while the page is open);
   downloaded data stays on the server only for your visit and is deleted within 6 hours, or immediately with
   **Settings**, **Log out and delete my data**. The site is hosted on Streamlit Community Cloud, so key and data pass
   through its servers during your visit. Recovery time from .FIT files is not available on the website.
@@ -223,7 +231,9 @@ no secrets needed. The program detects it is running there and switches to websi
 2. **Double-click**: `Garmin Dashboard` on Mac, `Avvia Garmin Dashboard.bat` on Windows, `avvia.sh` on Linux.
 3. The **first time** it sets itself up (a few minutes), then opens in your browser.
 4. Choose **English** at the top, **paste your API key** and press "Connect and download my data".
-5. A progress bar shows the **history download** (usually a few minutes), then the dashboard opens.
+5. A progress bar shows the **download of the last 60 days** (a few seconds), then the dashboard opens.
+   It opens on the **1 day** view (sleep phases, HRV every 5 minutes, heart rate every 2 minutes, Body Battery, steps).
+   When you choose 3 months or 1 year, the missing data is downloaded at that moment (only once).
    Fitness age and recovery time (.FIT files) keep downloading in the background while you use it.
 
 Next time just double-click. Press **Refresh data** to get new data; quit with **Settings**, **Quit the application**.

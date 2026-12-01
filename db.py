@@ -58,6 +58,13 @@ CREATE TABLE IF NOT EXISTS forma (
   eta_reale INTEGER, eta_fitness REAL, eta_raggiungibile REAL
 );
 
+-- Dati "dentro la giornata" per la vista di un giorno (battito ogni 2 minuti, HRV della notte,
+-- Body Battery): la risposta di Garmin salvata così com'è, per non richiederla ogni volta.
+CREATE TABLE IF NOT EXISTS intraday (
+  data TEXT, tipo TEXT, contenuto TEXT, salvato_il TEXT,
+  PRIMARY KEY (data, tipo)
+);
+
 CREATE TABLE IF NOT EXISTS attivita (
   id INTEGER PRIMARY KEY,           -- activityId di Garmin
   data TEXT, inizio TEXT,           -- giorno (AAAA-MM-GG) e ora locale di inizio (AAAA-MM-GG HH:MM:SS)

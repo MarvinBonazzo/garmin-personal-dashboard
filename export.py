@@ -29,7 +29,7 @@ import lingua
 import metrics
 from lingua import STATI_HRV, TIPI_ALLENAMENTO, TIPI_ATTIVITA, tr, traduci
 
-PERIODI = {7: ("7giorni", "7days"), 30: ("30giorni", "30days"), 90: ("3mesi", "3months"), 365: ("1anno", "1year")}
+PERIODI = {1: ("1giorno", "1day"), 7: ("7giorni", "7days"), 30: ("30giorni", "30days"), 90: ("3mesi", "3months"), 365: ("1anno", "1year")}
 
 
 def nomi_fogli():
@@ -208,10 +208,11 @@ def in_json(tabelle, inizio, fine):
     return json.dumps(contenuto, ensure_ascii=False, indent=2).encode("utf-8")
 
 
-def esporta(giorni, formato, dati=None):
-    """Restituisce (nome_file, contenuto in bytes) per il periodo e il formato scelti."""
+def esporta(giorni, formato, dati=None, fine=None):
+    """Restituisce (nome_file, contenuto in bytes) per il periodo e il formato scelti.
+    fine: ultimo giorno del periodo (predefinito: oggi)."""
     dati = dati or db.tutto()
-    inizio, fine = intervallo(giorni)
+    inizio, fine = intervallo(giorni, fine)
     tabelle = temi(dati, inizio, fine)
     if formato == "xlsx":
         return nome_file(giorni, inizio, fine, "xlsx"), in_excel(tabelle)
@@ -226,7 +227,7 @@ def esporta(giorni, formato, dati=None):
 def main():
     parser = argparse.ArgumentParser(description="Esporta i dati Garmin di un periodo / Export Garmin data for a period.")
     parser.add_argument("--periodo", "--period", type=int, choices=sorted(PERIODI), default=30,
-                        help="giorni / days: 7, 30, 90, 365")
+                        help="giorni / days: 1, 7, 30, 90, 365")
     parser.add_argument("--formato", "--format", choices=["xlsx", "csv", "json", "tutti", "all"], default="tutti")
     parser.add_argument("--lingua", "--language", choices=["it", "en"], default=None)
     parser.add_argument("--cartella", "--folder", default="export")

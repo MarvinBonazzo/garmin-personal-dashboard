@@ -65,10 +65,11 @@ def verifica_chiave(chiave):
 
 
 class GarminClient:
-    def __init__(self):
-        # Carica le variabili dal file .env nella cartella corrente
+    def __init__(self, chiave=None):
+        # La chiave si può passare direttamente (versione web: ogni visitatore ha la sua);
+        # altrimenti si legge dal file .env nella cartella corrente.
         load_dotenv()
-        self._api_key = os.getenv("GARMIN_API_KEY")
+        self._api_key = chiave or os.getenv("GARMIN_API_KEY")
         if not self._api_key:
             raise SystemExit(tr("Manca GARMIN_API_KEY nel file .env (copia .env.example in .env e inserisci la tua chiave)",
                                 "GARMIN_API_KEY is missing from the .env file (copy .env.example to .env and add your key)"))
