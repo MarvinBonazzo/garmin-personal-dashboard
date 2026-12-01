@@ -123,10 +123,11 @@ def nome_periodo(giorni):
 # Colori (palette di Grafana)
 # Pagina grigio-nera; come colore secondario un sabbia caldo (si accorda con il grigio e con i grafici color panna).
 # Verde/giallo/rosso solo per dire "bene / così così / male".
-VERDE, GIALLO, ROSSO = "#7FBF7A", "#E6C760", "#E06666"
+VERDE, GIALLO, ROSSO = "#73BF69", "#FADE2A", "#F2495C"     # colori dei cerchi (come prima)
+BLU_CERCHIO = "#5794F2"
 SABBIA, SABBIA_SCURO, GRIGIO = "#D8C9A6", "#9C8560", "#8a8a8a"
 BLU, AZZURRO, ARANCIO, VIOLA = SABBIA, "#C9C9C9", "#D9A066", "#B8A9C9"   # nomi storici, ora toni neutri
-SFONDO_PANNELLO, BORDO, TESTO, TESTO2 = "#18181b", "#2b2b2f", "#e4e4e4", "#9b9b9b"
+SFONDO_PAGINA, SFONDO_PANNELLO, BORDO, TESTO, TESTO2 = "#161619", "#1d1d21", "#2f2f34", "#e4e4e4", "#9b9b9b"
 # Grafici chiari color panna: sfondo, griglia e colori delle linee più scuri, per leggerli bene sul chiaro
 PANNA, PANNA_FONDO, PANNA_GRIGLIA, G_TESTO = "#FBF6EA", "#F4EDDC", "#E4DAC4", "#4a4538"
 G_VERDE, G_ROSSO, G_BLU, G_AZZURRO = "#2E8B4E", "#C93C3C", "#2F6FD1", "#7FB0EC"
@@ -157,9 +158,17 @@ st.markdown(f"""
   .stat .sub {{ font-size: 12px; color: {TESTO2}; margin-top: 4px; line-height: 1.45; }}
   .riassunto {{ background: {SFONDO_PANNELLO}; border: 1px solid {BORDO}; border-left: 3px solid {SABBIA};
       border-radius: 3px; padding: 12px 16px; font-size: 15px; line-height: 1.6; margin-bottom: 12px; }}
-  .nota {{ font-size: 13.5px; color: {TESTO}; border-left: 3px solid {SABBIA}; padding: 4px 4px 4px 12px; }}
+  .nota {{ font-size: 13.5px; color: {TESTO}; padding: 4px 4px 4px 4px; }}
   /* Barra dei periodi e scelta della data al centro */
   .st-key-periodo, .st-key-giorno_scelto, .st-key-gran {{ display: flex; justify-content: center; }}
+  /* Riassunti: giudizio in evidenza, poi l'elenco */
+  .nota-testa {{ font-size: 15px; font-weight: 600; color: {TESTO}; margin-bottom: 8px; line-height: 1.45; }}
+  .giudizio {{ display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px;
+      margin-right: 6px; vertical-align: 1px; text-transform: uppercase; letter-spacing: .03em; }}
+  .giudizio.bene {{ background: rgba(127,191,122,.18); color: {VERDE}; }}
+  .giudizio.medio {{ background: rgba(230,199,96,.18); color: {GIALLO}; }}
+  .giudizio.male {{ background: rgba(224,102,102,.18); color: {ROSSO}; }}
+  .nota-piccola {{ color: {TESTO2}; font-size: 12px; }}
   .st-key-periodo {{ align-self: center; margin-left: auto; margin-right: auto; }}
   /* Riquadri a cerchio: anello colorato e numero grande al centro */
   .cerchio-box {{ text-align: center; padding: 4px 0 8px 0; }}
@@ -167,7 +176,7 @@ st.markdown(f"""
   .cerchio-box .info .tip {{ left: 50%; right: auto; transform: translateX(-50%); }}
   .cerchio {{ width: 136px; height: 136px; border-radius: 50%; margin: 10px auto 8px auto;
       display: flex; align-items: center; justify-content: center; }}
-  .cerchio-int {{ width: 114px; height: 114px; border-radius: 50%; background: {SFONDO_PANNELLO};
+  .cerchio-int {{ width: 114px; height: 114px; border-radius: 50%; background: {SFONDO_PAGINA};
       display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6px; }}
   .cerchio-num {{ font-size: 30px; font-weight: 650; line-height: 1.05; font-variant-numeric: tabular-nums; }}
   .cerchio-unita {{ font-size: 12px; color: {TESTO2}; margin-top: 2px; }}
@@ -283,7 +292,8 @@ def descrizione(fase):
 
 def schermata_chiave():
     """Prima schermata: chiede la Garmin Personal API key, la verifica e la salva sul computer."""
-    _, centro, _ = st.columns([1, 2, 1])
+    schermo = st.empty()      # tutta la schermata sta qui dentro: si cancella di colpo prima di cambiare pagina
+    _, centro, _ = schermo.container().columns([1, 2, 1])
     with centro:
         st.write("")
         selettore_lingua()
@@ -322,6 +332,7 @@ def schermata_chiave():
                     st.session_state["chiave_api"] = chiave.strip()     # solo in memoria
                 else:
                     impostazioni.salva(GARMIN_API_KEY=chiave.strip(), LINGUA=lingua.attuale())
+                schermo.empty()
                 st.rerun()
             else:
                 st.error(messaggio)
@@ -330,7 +341,8 @@ def schermata_chiave():
 def schermata_caricamento():
     """Seconda schermata: scarica lo storico principale mostrando una barra di avanzamento.
     Le parti lente (età fitness e file .FIT) continuano poi in background."""
-    _, centro, _ = st.columns([1, 2, 1])
+    schermo = st.empty()      # tutta la schermata sta qui dentro: si cancella di colpo prima di cambiare pagina
+    _, centro, _ = schermo.container().columns([1, 2, 1])
     with centro:
         st.write("")
         st.markdown(f"## {tr('Sto scaricando i tuoi dati', 'Downloading your data')}")
@@ -351,6 +363,7 @@ def schermata_caricamento():
                     fase, n, totale = parti[0], int(parti[1]), int(parti[2])
                     barra.progress(percentuale(fase, n, totale), text=descrizione(fase))
                 time.sleep(2)
+            schermo.empty()
             st.rerun()
 
         processo = subprocess.Popen([sys.executable, "sync.py", "--fase", "base"], stdout=subprocess.PIPE,
@@ -373,12 +386,14 @@ def schermata_caricamento():
                 # Sul sito li saltiamo: la visita deve essere veloce.
                 avvia_in_background("extra")
             time.sleep(1)
+            schermo.empty()
             st.rerun()
         else:
             st.error(tr("Il download si è fermato. Quello che è stato scaricato è salvato: premi 'Riprova' per continuare.",
                         "The download stopped. What was downloaded is saved: press 'Try again' to continue."))
             st.code("\n".join(ultime[-8:]), language=None)
             if st.button(tr("Riprova", "Try again"), type="primary"):
+                schermo.empty()
                 st.rerun()
 
 
@@ -406,10 +421,12 @@ def info(chiave):
 
 
 def nota(frasi):
-    """Riassunto a parole accanto a un grafico (le frasi arrivano da riassunti.py)."""
+    """Riassunto a parole accanto a un grafico (le frasi arrivano da riassunti.py).
+    La prima frase è il giudizio e va in evidenza; le altre sono un elenco."""
     if frasi:
-        st.markdown("<div class='nota'><ul>"
-                    + "".join(f"<li>{f}</li>" for f in frasi) + "</ul></div>", unsafe_allow_html=True)
+        testa, resto = frasi[0], frasi[1:]
+        st.markdown(f"<div class='nota'><div class='nota-testa'>{testa}</div><ul>"
+                    + "".join(f"<li>{f}</li>" for f in resto) + "</ul></div>", unsafe_allow_html=True)
 
 
 def vuoto():
@@ -705,7 +722,7 @@ if NECESSARIO_DAL < COPERTURA and not SYNC_ATTIVO:
 sonno, hrv, gio, forma, att = DATI["sonno"], DATI["hrv"], DATI["giornaliero"], DATI["forma"], DATI["attivita"]
 GREZZI = DATI["grezzi"]
 carichi = DATI["carichi"]
-PERIODO = riassunti.Periodo(DATI, INIZIO, FINE, PREC_INIZIO, PREC_FINE, GIORNI, GREZZI)
+PERIODO = riassunti.Periodo(DATI, INIZIO, FINE, PREC_INIZIO, PREC_FINE, GIORNI, GREZZI, pd.Timestamp(OGGI))
 SETTE_PRIMA = (FINE - pd.Timedelta(days=7), FINE - pd.Timedelta(days=1))
 
 # Dati della singola giornata (battito ogni 2 minuti, HRV della notte, Body Battery)
@@ -791,11 +808,11 @@ else:
     minimo = ritaglia(gio, "battito_riposo", INIZIO, FINE).min()
     sotto_battito = (tr("Il più basso del periodo", "Lowest in the period") + f": <b>{num(minimo)} bpm</b>") if pd.notna(minimo) \
         else tr("Più basso = più riposato", "Lower = more rested")
-riquadro(k[4], tr("Battito a riposo", "Resting heart rate"), "battito_riposo", num(rhr_ora), SABBIA if rhr_ora else GRIGIO,
+riquadro(k[4], tr("Battito a riposo", "Resting heart rate"), "battito_riposo", num(rhr_ora), ROSSO if rhr_ora else GRIGIO,
          sotto_battito, unita="bpm")
 
 eta = forma[["eta_fitness"]].loc[:FINE].dropna() if not forma.empty else pd.DataFrame()
-riquadro(k[5], "VO2 max", "vo2max", num(vo2_ora, 1), SABBIA if vo2_ora else GRIGIO,
+riquadro(k[5], "VO2 max", "vo2max", num(vo2_ora, 1), BLU_CERCHIO if vo2_ora else GRIGIO,
          (tr("Età fitness", "Fitness age") + f": <b>{num(eta['eta_fitness'].iloc[-1], 1)} " + tr("anni", "years") + "</b>")
          if len(eta) else tr("Più alto = più in forma", "Higher = fitter"),
          unita="ml/kg/min")
