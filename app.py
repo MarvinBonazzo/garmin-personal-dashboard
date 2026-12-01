@@ -25,7 +25,8 @@ import tempfile
 import threading
 import time
 import uuid
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from html import escape
 
@@ -65,6 +66,23 @@ PERIODI = [1, 7, 30, 90, 365]
 # Si può forzare la versione web anche altrove con la variabile GARMIN_WEB=1.
 # ----------------------------------------------------------------------
 WEB = os.getenv("GARMIN_WEB") == "1" or Path("/mount/src").exists()
+
+
+def fuso_orario():
+    """Fuso orario del browser di chi guarda (sul sito il server usa l'ora UTC, non quella italiana)."""
+    try:
+        nome = st.context.timezone
+        ZoneInfo(nome)
+        return nome
+    except Exception:
+        return None
+
+
+FUSO = fuso_orario()
+
+
+def oggi():
+    return datetime.now(ZoneInfo(FUSO)).date() if FUSO else date.today()
 CARTELLA_SESSIONI = Path(tempfile.gettempdir()) / "garmin_dashboard_sessioni"
 ORE_CONSERVAZIONE_WEB = 6     # dopo quante ore si cancellano i dati di un visitatore
 
@@ -106,11 +124,14 @@ def nome_periodo(giorni):
 VERDE, GIALLO, ROSSO = "#73BF69", "#FADE2A", "#F2495C"
 BLU, AZZURRO, ARANCIO, VIOLA, GRIGIO = "#5794F2", "#8AB8FF", "#FF9830", "#B877D9", "#8e8e8e"
 SFONDO_PANNELLO, BORDO, TESTO, TESTO2 = "#181b1f", "#2c3235", "#ccccdc", "#9fa7b3"
-SFONDO_GRAFICO = "#212630"     # sfondo dei grafici, diverso da quello dei pannelli
+# Grafici chiari color panna: sfondo, griglia e colori delle linee più scuri, per leggerli bene sul chiaro
+PANNA, PANNA_FONDO, PANNA_GRIGLIA, G_TESTO = "#FBF6EA", "#F4EDDC", "#E4DAC4", "#4a4538"
+G_VERDE, G_ROSSO, G_BLU, G_AZZURRO = "#2E8B4E", "#C93C3C", "#2F6FD1", "#7FB0EC"
+G_VIOLA, G_ARANCIO, G_GIALLO, G_GRIGIO = "#8A5CD1", "#E07A2E", "#B88A00", "#8C8471"
 
 st.markdown(f"""
 <style>
-  .block-container {{ padding-top: 1.2rem; padding-bottom: 2rem; max-width: 1600px; }}
+  .block-container {{ padding-top: 3.8rem; padding-bottom: 2rem; max-width: 1600px; }}
   /* Pannelli: rettangoli scuri con bordo sottile, come Grafana */
   [class*="st-key-pannello"] {{ background: {SFONDO_PANNELLO}; border: 1px solid {BORDO} !important;
       border-radius: 3px !important; padding: 10px 12px 6px 12px !important; }}
@@ -134,10 +155,25 @@ st.markdown(f"""
   .riassunto {{ background: {SFONDO_PANNELLO}; border: 1px solid {BORDO}; border-left: 3px solid {BLU};
       border-radius: 3px; padding: 12px 16px; font-size: 15px; line-height: 1.6; margin-bottom: 12px; }}
   .nota {{ font-size: 13.5px; color: {TESTO}; border-left: 3px solid {BLU}; padding: 4px 4px 4px 12px; }}
-  .nota-titolo {{ font-size: 12px; font-weight: 600; color: {TESTO2}; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }}
+  /* Riquadri a cerchio: anello colorato e numero grande al centro */
+  .cerchio-box {{ text-align: center; padding: 4px 0 8px 0; }}
+  .cerchio-tit {{ font-size: 13.5px; font-weight: 600; color: {TESTO}; }}
+  .cerchio-box .info .tip {{ left: 50%; right: auto; transform: translateX(-50%); }}
+  .cerchio {{ width: 136px; height: 136px; border-radius: 50%; margin: 10px auto 8px auto;
+      display: flex; align-items: center; justify-content: center; }}
+  .cerchio-int {{ width: 114px; height: 114px; border-radius: 50%; background: {SFONDO_PANNELLO};
+      display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6px; }}
+  .cerchio-num {{ font-size: 30px; font-weight: 650; line-height: 1.05; font-variant-numeric: tabular-nums; }}
+  .cerchio-unita {{ font-size: 12px; color: {TESTO2}; margin-top: 2px; }}
+  .cerchio-sub {{ font-size: 11.5px; color: {TESTO2}; line-height: 1.45; padding: 0 4px; }}
+  /* Grafici chiari color panna, con gli angoli arrotondati */
+  [data-testid="stPlotlyChart"] {{ border-radius: 8px; overflow: hidden; }}
   .titolo-riga {{ font-size: 15px; font-weight: 650; color: {TESTO}; margin: 2px 0 8px 0; }}
-  /* Bottoni (i) a sinistra dei grafici: compatti e allineati */
-  [class*="st-key-info_"] button {{ justify-content: flex-start; font-size: 13px; padding: 2px 10px; min-height: 32px; }}
+  /* Spiegazioni a scomparsa a sinistra dei grafici */
+  [class*="st-key-pannello"] [data-testid="stExpander"] details {{ border: none; background: transparent; }}
+  [class*="st-key-pannello"] [data-testid="stExpander"] summary {{ padding-left: 0; font-size: 13px; color: {TESTO2}; }}
+  .spiega-nome {{ font-weight: 650; color: {TESTO}; margin-top: 10px; font-size: 13.5px; }}
+  .spiega {{ font-size: 12.5px; color: {TESTO2}; line-height: 1.45; margin-top: 2px; }}
   .nota ul {{ margin: 0; padding-left: 18px; }} .nota li {{ margin-bottom: 4px; line-height: 1.45; }}
   .vuoto {{ color: {TESTO2}; font-size: 13px; padding: 70px 0; text-align: center; }}
   .barra {{ font-size: 12.5px; color: {TESTO2}; padding-top: 8px; line-height: 1.6; }}
@@ -201,6 +237,8 @@ def chiave_attuale():
 def ambiente_sync():
     """Variabili per i processi di sync: chiave, database di questo visitatore e lingua scelta."""
     ambiente = {**os.environ, "GARMIN_API_KEY": chiave_attuale() or "", "GARMIN_DB": str(DB), "LINGUA": lingua.attuale()}
+    if FUSO:
+        ambiente["TZ"] = FUSO      # il sync usa il "giorno di oggi" di chi guarda, non quello del server
     return ambiente
 
 
@@ -363,7 +401,7 @@ def info(chiave):
 def nota(frasi):
     """Riassunto a parole accanto a un grafico (le frasi arrivano da riassunti.py)."""
     if frasi:
-        st.markdown(f"<div class='nota'><div class='nota-titolo'>{tr('In breve', 'Summary')}</div><ul>"
+        st.markdown("<div class='nota'><ul>"
                     + "".join(f"<li>{f}</li>" for f in frasi) + "</ul></div>", unsafe_allow_html=True)
 
 
@@ -436,10 +474,17 @@ def confronto_riquadro(attuale, precedente, formato, meglio="alto", decimali=0):
                     f"{tr('in più', 'more') if diff > 0 else tr('in meno', 'less')}</span>")
 
 
-def riquadro(colonna, titolo, chiave, numero, colore, sotto):
+def riquadro(colonna, titolo, chiave, numero, colore, sotto, unita="", pieno=1.0):
+    """Riquadro a cerchio: titolo con (i), anello colorato riempito per la frazione 'pieno' (0-1),
+    numero grande al centro e sotto il confronto."""
+    pieno = 1.0 if pieno is None or pd.isna(pieno) else max(0.0, min(1.0, float(pieno)))
+    anello = f"conic-gradient({colore} {pieno * 360:.0f}deg, {BORDO} 0deg)"
     colonna.markdown(
-        f"<div class='stat'><div class='tit'>{escape(titolo)}{info(chiave)}</div>"
-        f"<div class='num' style='color:{colore}'>{numero}</div><div class='sub'>{sotto}</div></div>",
+        f"<div class='cerchio-box'><div class='cerchio-tit'>{escape(titolo)}{info(chiave)}</div>"
+        f"<div class='cerchio' style='background:{anello}'><div class='cerchio-int'>"
+        f"<div class='cerchio-num' style='color:{colore}'>{numero}</div>"
+        + (f"<div class='cerchio-unita'>{unita}</div>" if unita else "")
+        + f"</div></div><div class='cerchio-sub'>{sotto}</div></div>",
         unsafe_allow_html=True)
 
 
@@ -448,23 +493,23 @@ def figura(righe=1, altezze=None, orario=False):
     fig = make_subplots(rows=righe, cols=1, shared_xaxes=True, vertical_spacing=0.08, row_heights=altezze) \
         if righe > 1 else go.Figure()
     fig.update_layout(
-        height=320 if righe == 1 else 380, margin=dict(l=8, r=8, t=8, b=8),
-        paper_bgcolor=SFONDO_PANNELLO, plot_bgcolor=SFONDO_GRAFICO,
-        font=dict(color=TESTO2, size=11), hovermode="x unified",
-        legend=dict(orientation="h", y=-0.12, yanchor="top", x=0, font=dict(size=11), bgcolor="rgba(0,0,0,0)"),
-        hoverlabel=dict(bgcolor="#22252b", bordercolor="#3a3f45", font=dict(color=TESTO)),
+        height=320 if righe == 1 else 380, margin=dict(l=12, r=12, t=12, b=24),
+        paper_bgcolor=PANNA_FONDO, plot_bgcolor=PANNA, font=dict(color=G_TESTO, size=11), hovermode="x unified",
+        legend=dict(orientation="h", y=-0.12, yanchor="top", x=0, font=dict(size=11, color=G_TESTO), bgcolor="rgba(0,0,0,0)"),
+        hoverlabel=dict(bgcolor="#ffffff", bordercolor="#d8cfbb", font=dict(color="#222222")),
         bargap=0.25,
     )
     fig.update_xaxes(tickformat="%H:%M" if orario else FORMATO_DATA,
                      hoverformat="%H:%M" if orario else FORMATO_DATA_LUNGO)
-    fig.update_xaxes(gridcolor=BORDO, linecolor=BORDO, zeroline=False, showspikes=True, spikecolor=GRIGIO,
+    fig.update_xaxes(gridcolor=PANNA_GRIGLIA, linecolor=PANNA_GRIGLIA, zeroline=False, showspikes=True, spikecolor="#9a917e",
                      spikethickness=1, spikedash="dot", spikemode="across")
-    fig.update_yaxes(gridcolor=BORDO, linecolor=BORDO, zeroline=False)
+    fig.update_yaxes(gridcolor=PANNA_GRIGLIA, linecolor=PANNA_GRIGLIA, zeroline=False, automargin=True)
     return fig
 
 
 def mostra(fig):
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    # theme=None: senza, Streamlit applicherebbe il suo tema scuro (testo chiaro, invisibile sul color panna)
+    st.plotly_chart(fig, width="stretch", theme=None, config={"displayModeBar": False})
 
 
 def linea(nome, serie, colore, formato_hover, larghezza=2, tratteggio=None, punti=False):
@@ -476,20 +521,22 @@ def linea(nome, serie, colore, formato_hover, larghezza=2, tratteggio=None, punt
 
 def riga(chiave, titolo, termini):
     """Una riga a tutta larghezza per ogni grafico:
-    a sinistra le spiegazioni (i) che si aprono con un clic, al centro il grafico, a destra il riassunto.
-    Restituisce le colonne (centro, destra)."""
+    a sinistra il titolo e una voce "Spiegazioni" che si apre con un clic, al centro il grafico,
+    a destra il riassunto. Restituisce le colonne (centro, destra)."""
     contenitore = st.container(border=True, key=f"pannello_{chiave}")
     with contenitore:
-        sinistra, centro, destra = st.columns([1.1, 3.3, 2], gap="medium")
+        sinistra, centro, destra = st.columns([1.1, 3.4, 2], gap="medium")
         with sinistra:
             st.markdown(f"<div class='titolo-riga'>{escape(titolo)}</div>", unsafe_allow_html=True)
-            for termine in termini:
-                with st.popover(f"ⓘ  {glossario.nome(termine)}", width="stretch", key=f"info_{chiave}_{termine}"):
+            with st.expander(f"ⓘ  {tr('Spiegazioni', 'Explanations')}", expanded=False):
+                for termine in termini:
                     t = glossario.TERMINI[termine]
-                    st.markdown(f"**{glossario.nome(termine)}**")
-                    st.markdown(tr(*t["cosa"]))
-                    st.markdown(f"**{tr('Paragone', 'Analogy')}:** {tr(*t['analogia'])}")
-                    st.markdown(f"**{tr('Come leggerlo', 'How to read it')}:** {tr(*t['lettura'])}")
+                    st.markdown(
+                        f"<div class='spiega-nome'>{escape(glossario.nome(termine))}</div>"
+                        f"<div class='spiega'>{escape(tr(*t['cosa']))}</div>"
+                        f"<div class='spiega'><b>{tr('Paragone', 'Analogy')}:</b> {escape(tr(*t['analogia']))}</div>"
+                        f"<div class='spiega'><b>{tr('Come leggerlo', 'How to read it')}:</b> {escape(tr(*t['lettura']))}</div>",
+                        unsafe_allow_html=True)
     return centro, destra
 
 
@@ -554,7 +601,7 @@ with t4:
                 # Ferma il server dopo un secondo (il tempo di mostrare il messaggio)
                 threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
 
-OGGI = date.today()
+OGGI = oggi()
 COPERTURA = pd.Timestamp(META.get("copertura_dal") or META.get("primo_giorno_giornaliero") or OGGI.isoformat())
 # Giorno più recente con dati (di solito oggi, se i dati sono aggiornati): è quello mostrato all'apertura
 _ultimi = [df.index.max() for df in (DATI["grezzi"]["sonno"], DATI["grezzi"]["giornaliero"]) if not df.empty]
@@ -753,42 +800,43 @@ if stato_oggi["zona"]:
                     f"Training load is in the '<b>{metrics.etichetta(stato_oggi['zona'])}</b>' zone (ACWR {num(stato_oggi['acwr'], 2)})."))
 st.markdown(f"<div class='riassunto'>{' '.join(frasi)}</div>", unsafe_allow_html=True)
 
-# --- Riquadri statistici ---
+# --- Riquadri a cerchio ---
 k = st.columns(6)
 s = stato_oggi
 if s["stato"]:
+    # Lo stato di forma è una parola: lo mettiamo al centro, un po' più piccolo dei numeri
     riquadro(k[0], tr("Stato di forma", "Training state"), "stato_forma",
-             f"<span style='font-size:21px'>{metrics.etichetta(s['stato'])}</span>", metrics.COLORE_STATO.get(s["stato"], TESTO),
+             f"<span style='font-size:13.5px;line-height:1.25;display:block;word-break:break-word'>{metrics.etichetta(s['stato'])}</span>",
+             metrics.COLORE_STATO.get(s["stato"], TESTO),
              f"ACWR {num(s['acwr'], 2)} ({metrics.etichetta(s['zona']).lower()})<br>"
              + tr(f"VO2 max ultime 4 settimane: {metrics.etichetta(s['tendenza'])}",
                   f"VO2 max last 4 weeks: {metrics.etichetta(s['tendenza'])}"))
 else:
-    riquadro(k[0], tr("Stato di forma", "Training state"), "stato_forma", "<span style='font-size:21px'>—</span>", GRIGIO, s["motivo"])
+    riquadro(k[0], tr("Stato di forma", "Training state"), "stato_forma", "—", GRIGIO, s["motivo"])
 
 colore_sonno = GRIGIO if sonno_ora is None else (VERDE if sonno_ora >= 420 else GIALLO if sonno_ora >= 360 else ROSSO)
 riquadro(k[1], tr("Sonno", "Sleep") if GIORNI == 1 else tr("Sonno medio", "Average sleep"), "fabbisogno_sonno",
-         ore_min(sonno_ora), colore_sonno, confronto_riquadro(sonno_ora, sonno_prima, ore_min))
+         ore_min(sonno_ora), colore_sonno, confronto_riquadro(sonno_ora, sonno_prima, ore_min),
+         unita=tr("a notte", "per night") if GIORNI > 1 else "", pieno=(sonno_ora or 0) / 480)
 
 colore_punti = GRIGIO if punti_ora is None else (VERDE if punti_ora >= 80 else GIALLO if punti_ora >= 60 else ROSSO)
-riquadro(k[2], tr("Punteggio sonno", "Sleep score"), "punteggio_sonno",
-         f"{num(punti_ora)}<span style='font-size:16px'>/100</span>" if punti_ora is not None else "—", colore_punti,
-         confronto_riquadro(punti_ora, punti_prima, num))
+riquadro(k[2], tr("Punteggio sonno", "Sleep score"), "punteggio_sonno", num(punti_ora), colore_punti,
+         confronto_riquadro(punti_ora, punti_prima, num), unita=tr("su 100", "out of 100"), pieno=(punti_ora or 0) / 100)
 
 ultima_base = hrv.loc[:FINE].dropna(subset=["baseline_bassa_ms"]).tail(1)
 bassa = ultima_base["baseline_bassa_ms"].iloc[0] if len(ultima_base) else None
 alta = ultima_base["baseline_alta_ms"].iloc[0] if len(ultima_base) else None
 colore_hrv = GRIGIO if hrv_ora is None or bassa is None else (VERDE if hrv_ora >= bassa else GIALLO if hrv_ora >= bassa * 0.9 else ROSSO)
-riquadro(k[3], "HRV" if GIORNI == 1 else tr("HRV medio", "Average HRV"), "hrv",
-         f"{num(hrv_ora)} <span style='font-size:16px'>ms</span>", colore_hrv,
+riquadro(k[3], "HRV" if GIORNI == 1 else tr("HRV medio", "Average HRV"), "hrv", num(hrv_ora), colore_hrv,
          confronto_riquadro(hrv_ora, hrv_prima, lambda x: f"{num(x)} ms")
-         + (f"<br>Baseline {num(bassa)}–{num(alta)} ms" if bassa else ""))
+         + (f"<br>Baseline {num(bassa)}–{num(alta)} ms" if bassa else ""),
+         unita="ms", pieno=(hrv_ora or 0) / alta if alta else 1)
 
-riquadro(k[4], tr("Battito a riposo", "Resting heart rate"), "battito_riposo",
-         f"{num(rhr_ora)} <span style='font-size:16px'>bpm</span>", TESTO,
-         confronto_riquadro(rhr_ora, rhr_prima, lambda x: f"{num(x)} bpm", meglio="basso"))
+riquadro(k[4], tr("Battito a riposo", "Resting heart rate"), "battito_riposo", num(rhr_ora), ROSSO if rhr_ora else GRIGIO,
+         confronto_riquadro(rhr_ora, rhr_prima, lambda x: f"{num(x)} bpm", meglio="basso"), unita="bpm")
 
-riquadro(k[5], "VO2 max", "vo2max", num(vo2_ora, 1), TESTO,
-         confronto_riquadro(vo2_ora, vo2_prima, lambda x: num(x, 1), decimali=1))
+riquadro(k[5], "VO2 max", "vo2max", num(vo2_ora, 1), BLU if vo2_ora else GRIGIO,
+         confronto_riquadro(vo2_ora, vo2_prima, lambda x: num(x, 1), decimali=1), unita="ml/kg/min")
 
 st.write("")
 
@@ -802,8 +850,8 @@ UN_GIORNO = GIORNI == 1
 # --- 1. Sonno ---
 centro, destra = riga("sonno", tr("Sonno", "Sleep"),
                       ["punteggio_sonno", "sonno_profondo", "sonno_leggero", "sonno_rem", "sonno_sveglio", "fabbisogno_sonno"])
-FASI_SONNO = [(tr("Profondo", "Deep"), "profondo_min", "#3274D9"), (tr("Leggero", "Light"), "leggero_min", AZZURRO),
-              ("REM", "rem_min", VIOLA), (tr("Sveglio", "Awake"), "sveglio_min", ARANCIO)]
+FASI_SONNO = [(tr("Profondo", "Deep"), "profondo_min", "#2A5DB0"), (tr("Leggero", "Light"), "leggero_min", G_AZZURRO),
+              ("REM", "rem_min", G_VIOLA), (tr("Sveglio", "Awake"), "sveglio_min", G_ARANCIO)]
 with centro:
     if UN_GIORNO:
         if valore_giorno("sonno", "totale_min") is None:
@@ -817,10 +865,11 @@ with centro:
                                      orientation="h", marker_color=colore, hovertemplate=f"{nome}: {ore_min(minuti)}<extra></extra>"))
             fabb = valore_giorno("sonno", "fabbisogno_min")
             if fabb:
-                fig.add_vline(x=fabb / 60, line_dash="dot", line_color=TESTO2,
+                fig.add_vline(x=fabb / 60, line_dash="dot", line_color=G_GRIGIO,
                               annotation_text=tr(f"fabbisogno {ore_min(fabb)}", f"need {ore_min(fabb)}"),
-                              annotation_font_color=TESTO2)
+                              annotation_font_color=G_GRIGIO)
             fig.update_layout(barmode="stack", height=230, hovermode="closest")
+            fig.update_yaxes(showticklabels=False)
             fig.update_xaxes(title_text=tr("ore", "hours"), tickformat=None, showspikes=False)
             mostra(fig)
     else:
@@ -834,8 +883,8 @@ with centro:
                 fig.add_trace(go.Bar(x=ore_fase.index, y=ore_fase.values, name=nome, marker_color=colore,
                                      hovertemplate=f"%{{y:.1f}} h<extra>{nome}</extra>"), row=1, col=1)
             fabb = raggruppa(ritaglia(sonno, "fabbisogno_min", INIZIO, FINE), GRAN) / 60
-            fig.add_trace(linea(tr("Fabbisogno", "Sleep need"), fabb, TESTO2, "%{y:.1f} h", 1.5, "dot"), row=1, col=1)
-            fig.add_trace(linea(tr("Punteggio", "Score"), punteggio, VERDE, "%{y:.0f}/100", punti=True), row=2, col=1)
+            fig.add_trace(linea(tr("Fabbisogno", "Sleep need"), fabb, G_GRIGIO, "%{y:.1f} h", 1.5, "dot"), row=1, col=1)
+            fig.add_trace(linea(tr("Punteggio", "Score"), punteggio, G_VERDE, "%{y:.0f}/100", punti=True), row=2, col=1)
             fig.update_layout(barmode="stack")
             fig.update_yaxes(title_text=tr("ore", "hours"), row=1, col=1, title_font=dict(size=11))
             fig.update_yaxes(title_text=tr("punteggio", "score"), range=[30, 100], row=2, col=1, title_font=dict(size=11))
@@ -856,9 +905,9 @@ with centro:
             fig = figura(orario=True)
             base = (h.get("hrvSummary") or {}).get("baseline") or {}
             if base.get("balancedLow"):
-                fig.add_hrect(y0=base["balancedLow"], y1=base["balancedUpper"], fillcolor=VERDE, opacity=0.12, line_width=0,
-                              annotation_text=tr("fascia normale", "normal range"), annotation_font_color=TESTO2)
-            fig.add_trace(linea(tr("HRV ogni 5 minuti", "HRV every 5 minutes"), serie_hrv, VERDE, "%{y:.0f} ms", punti=True))
+                fig.add_hrect(y0=base["balancedLow"], y1=base["balancedUpper"], fillcolor=G_VERDE, opacity=0.12, line_width=0,
+                              annotation_text=tr("fascia normale", "normal range"), annotation_font_color=G_GRIGIO)
+            fig.add_trace(linea(tr("HRV ogni 5 minuti", "HRV every 5 minutes"), serie_hrv, G_VERDE, "%{y:.0f} ms", punti=True))
             fig.update_yaxes(title_text="ms", title_font=dict(size=11))
             mostra(fig)
     else:
@@ -873,8 +922,8 @@ with centro:
             fig.add_trace(go.Scatter(x=bassa_s.index, y=bassa_s.values, mode="lines", line=dict(width=0),
                                      showlegend=False, hoverinfo="skip", connectgaps=False))
             fig.add_trace(go.Scatter(x=alta_s.index, y=alta_s.values, mode="lines", line=dict(width=0), name="Baseline",
-                                     fill="tonexty", fillcolor="rgba(115,191,105,0.15)", hoverinfo="skip", connectgaps=False))
-            fig.add_trace(linea(tr("HRV della notte", "Overnight HRV"), valori, VERDE, "%{y:.0f} ms", punti=True))
+                                     fill="tonexty", fillcolor="rgba(46,139,78,0.15)", hoverinfo="skip", connectgaps=False))
+            fig.add_trace(linea(tr("HRV della notte", "Overnight HRV"), valori, G_VERDE, "%{y:.0f} ms", punti=True))
             fig.update_yaxes(title_text="ms", title_font=dict(size=11))
             mostra(fig)
 with destra:
@@ -892,11 +941,11 @@ with centro:
             scarto = scarto_orario(fc)
             serie_fc = pd.Series([x[1] for x in punti_fc], index=ora_locale([x[0] for x in punti_fc], scarto))
             fig = figura(orario=True)
-            fig.add_trace(linea(tr("Battito ogni 2 minuti", "Heart rate every 2 minutes"), serie_fc, ROSSO, "%{y:.0f} bpm", 1.5))
+            fig.add_trace(linea(tr("Battito ogni 2 minuti", "Heart rate every 2 minutes"), serie_fc, G_ROSSO, "%{y:.0f} bpm", 1.5))
             if fc.get("restingHeartRate"):
-                fig.add_hline(y=fc["restingHeartRate"], line_dash="dot", line_color=TESTO2,
+                fig.add_hline(y=fc["restingHeartRate"], line_dash="dot", line_color=G_GRIGIO,
                               annotation_text=tr(f"a riposo {fc['restingHeartRate']}", f"resting {fc['restingHeartRate']}"),
-                              annotation_font_color=TESTO2)
+                              annotation_font_color=G_GRIGIO)
             fig.update_yaxes(title_text="bpm", title_font=dict(size=11))
             mostra(fig)
     else:
@@ -905,7 +954,7 @@ with centro:
             vuoto()
         else:
             fig = figura()
-            fig.add_trace(linea(tr("Battito a riposo", "Resting heart rate"), valori, ROSSO, "%{y:.0f} bpm", punti=True))
+            fig.add_trace(linea(tr("Battito a riposo", "Resting heart rate"), valori, G_ROSSO, "%{y:.0f} bpm", punti=True))
             fig.update_yaxes(title_text="bpm", title_font=dict(size=11))
             mostra(fig)
 with destra:
@@ -924,8 +973,8 @@ with centro:
             serie_bb = pd.Series([x[1] for x in punti_bb], index=ora_locale([x[0] for x in punti_bb], scarto))
             fig = figura(orario=True)
             fig.add_trace(go.Scatter(x=serie_bb.index, y=serie_bb.values, name="Body Battery", mode="lines+markers",
-                                     line=dict(color=VERDE, width=2), marker=dict(size=7),
-                                     fill="tozeroy", fillcolor="rgba(115,191,105,0.12)", hovertemplate="%{y:.0f}<extra>Body Battery</extra>"))
+                                     line=dict(color=G_VERDE, width=2), marker=dict(size=7),
+                                     fill="tozeroy", fillcolor="rgba(46,139,78,0.14)", hovertemplate="%{y:.0f}<extra>Body Battery</extra>"))
             fig.update_yaxes(range=[0, 100], title_text="0–100", title_font=dict(size=11))
             mostra(fig)
             st.caption(tr("Garmin fornisce solo i punti chiave della giornata, non la curva completa.",
@@ -936,10 +985,10 @@ with centro:
             vuoto()
         else:
             fig = figura()
-            fig.add_trace(linea("Body Battery max", bb_max, VERDE, "%{y:.0f}"))
-            fig.add_trace(linea("Body Battery min", raggruppa(ritaglia(gio, "bb_min", INIZIO, FINE), GRAN), VERDE, "%{y:.0f}", 1.5, "dot"))
+            fig.add_trace(linea("Body Battery max", bb_max, G_VERDE, "%{y:.0f}"))
+            fig.add_trace(linea("Body Battery min", raggruppa(ritaglia(gio, "bb_min", INIZIO, FINE), GRAN), G_VERDE, "%{y:.0f}", 1.5, "dot"))
             fig.add_trace(linea(tr("Stress medio", "Average stress"), raggruppa(ritaglia(gio, "stress_medio", INIZIO, FINE), GRAN),
-                                ARANCIO, "%{y:.0f}"))
+                                G_ARANCIO, "%{y:.0f}"))
             fig.update_yaxes(range=[0, 100], title_text="0–100", title_font=dict(size=11))
             mostra(fig)
 with destra:
@@ -958,14 +1007,14 @@ with centro:
         fig = figura(2, [0.55, 0.45])
         giornaliero = raggruppa(carichi["carico"].reindex(GIORNI_CARICO), GRAN_CARICO)
         fig.add_trace(go.Bar(x=giornaliero.index, y=giornaliero.values, name=tr("Carico del giorno", "Daily load"),
-                             marker_color="rgba(159,167,179,0.45)", hovertemplate="%{y:.0f}<extra></extra>"), row=1, col=1)
-        fig.add_trace(linea(tr("Acuto (7 gg)", "Acute (7 d)"), raggruppa(carichi["acuto"].reindex(GIORNI_CARICO), GRAN_CARICO), BLU, "%{y:.0f}"), row=1, col=1)
-        fig.add_trace(linea(tr("Cronico (28 gg)", "Chronic (28 d)"), raggruppa(carichi["cronico"].reindex(GIORNI_CARICO), GRAN_CARICO), VIOLA, "%{y:.0f}"), row=1, col=1)
+                             marker_color="rgba(120,112,95,0.35)", hovertemplate="%{y:.0f}<extra></extra>"), row=1, col=1)
+        fig.add_trace(linea(tr("Acuto (7 gg)", "Acute (7 d)"), raggruppa(carichi["acuto"].reindex(GIORNI_CARICO), GRAN_CARICO), G_BLU, "%{y:.0f}"), row=1, col=1)
+        fig.add_trace(linea(tr("Cronico (28 gg)", "Chronic (28 d)"), raggruppa(carichi["cronico"].reindex(GIORNI_CARICO), GRAN_CARICO), G_VIOLA, "%{y:.0f}"), row=1, col=1)
         minimo = 0
         for limite, nome, colore in metrics.ZONE_ACWR:
             fig.add_hrect(y0=minimo, y1=min(limite, 2.2), fillcolor=colore, opacity=0.12, line_width=0, row=2, col=1)
             minimo = limite
-        fig.add_trace(linea("ACWR", acwr, TESTO, "%{y:.2f}"), row=2, col=1)
+        fig.add_trace(linea("ACWR", acwr, G_TESTO, "%{y:.2f}"), row=2, col=1)
         fig.update_yaxes(title_text=tr("carico", "load"), row=1, col=1, title_font=dict(size=11))
         fig.update_yaxes(title_text="ACWR", range=[0, 2.2], row=2, col=1, title_font=dict(size=11))
         mostra(fig)
@@ -985,7 +1034,7 @@ with centro:
         fig = figura()
         # Il VO2 max viene aggiornato solo nei giorni con una corsa: uniamo i punti che ci sono
         fig.add_trace(go.Scatter(x=v.index, y=v.values, name="VO2 max", mode="lines+markers", marker=dict(size=6),
-                                 line=dict(color=BLU, width=2), hovertemplate="%{y:.1f}<extra>VO2 max</extra>"))
+                                 line=dict(color=G_BLU, width=2), hovertemplate="%{y:.1f}<extra>VO2 max</extra>"))
         # Asse con almeno 4 punti di escursione: così piccole variazioni non sembrano crolli
         centro_y = (v.max() + v.min()) / 2
         meta_escursione = max(2, (v.max() - v.min()) / 2 + 0.5)
@@ -1005,11 +1054,11 @@ with centro:
         else:
             # Due barre orizzontali: passi fatti e obiettivo
             fig = figura()
-            fig.add_trace(go.Bar(y=[tr("Passi", "Steps")], x=[passi_g], orientation="h", marker_color=BLU,
+            fig.add_trace(go.Bar(y=[tr("Passi", "Steps")], x=[passi_g], orientation="h", marker_color=G_BLU,
                                  name=tr("Passi", "Steps"), text=[num(passi_g)], textposition="inside",
                                  hovertemplate="%{x:,.0f}<extra></extra>"))
             if obiettivo_g:
-                fig.add_trace(go.Bar(y=[tr("Obiettivo", "Goal")], x=[obiettivo_g], orientation="h", marker_color="rgba(250,222,42,0.55)",
+                fig.add_trace(go.Bar(y=[tr("Obiettivo", "Goal")], x=[obiettivo_g], orientation="h", marker_color="rgba(184,138,0,0.45)",
                                      name=tr("Obiettivo", "Goal"), text=[num(obiettivo_g)], textposition="inside",
                                      hovertemplate="%{x:,.0f}<extra></extra>"))
             fig.update_layout(height=230, hovermode="closest", showlegend=False)
@@ -1025,9 +1074,9 @@ with centro:
             obiettivo = raggruppa(ritaglia(gio, "obiettivo_passi", INIZIO, FINE), "settimana" if settimanale else "giorno")
             nome = tr("Passi (media al giorno della settimana)", "Steps (daily average for the week)") if settimanale else tr("Passi", "Steps")
             fig = figura()
-            fig.add_trace(go.Bar(x=valori.index, y=valori.values, name=nome, marker_color=BLU,
+            fig.add_trace(go.Bar(x=valori.index, y=valori.values, name=nome, marker_color=G_BLU,
                                  hovertemplate="%{y:,.0f}<extra></extra>"))
-            fig.add_trace(linea(tr("Obiettivo", "Goal"), obiettivo, GIALLO, "%{y:,.0f}", 1.5, "dot"))
+            fig.add_trace(linea(tr("Obiettivo", "Goal"), obiettivo, G_GIALLO, "%{y:,.0f}", 1.5, "dot"))
             mostra(fig)
 with destra:
     nota(riassunti.passi_giorno(PERIODO) if UN_GIORNO else riassunti.passi(PERIODO))

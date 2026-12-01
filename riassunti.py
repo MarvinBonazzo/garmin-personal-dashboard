@@ -108,11 +108,12 @@ def esclusi(p, quali):
     frasi = []
     if dentro:
         elenco = ", ".join(_data(d, p.inizio, p.fine) for d in dentro[:8]) + ("…" if len(dentro) > 8 else "")
-        frasi.append(tr(f"{'Escluse dalle medie' if quali == 'notti' else 'Esclusi dalle medie'} {len(dentro)} "
-                        f"{'notti' if quali == 'notti' else 'giorni'} "
-                        f"in cui l'orologio non è stato indossato abbastanza ({elenco}).",
-                        f"{len(dentro)} {'nights' if quali == 'notti' else 'days'} left out of the averages "
-                        f"because the watch was not worn enough ({elenco})."))
+        n = len(dentro)
+        nome_it = ("notte" if n == 1 else "notti") if quali == "notti" else ("giorno" if n == 1 else "giorni")
+        nome_en = ("night" if n == 1 else "nights") if quali == "notti" else ("day" if n == 1 else "days")
+        verbo = ("Esclusa" if n == 1 else "Escluse") if quali == "notti" else ("Escluso" if n == 1 else "Esclusi")
+        frasi.append(tr(f"{verbo} dalle medie {n} {nome_it} in cui l'orologio non è stato indossato abbastanza ({elenco}).",
+                        f"{n} {nome_en} left out of the averages because the watch was not worn enough ({elenco})."))
     if quali == "giorni" and p.inizio <= oggi <= p.fine:
         frasi.append(tr("Oggi non è incluso perché la giornata non è ancora finita.",
                         "Today is not included because the day is not over yet."))
