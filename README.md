@@ -6,145 +6,72 @@ Repository: https://github.com/MarvinBonazzo/garmin-personal-dashboard
 
 A Grafana-style dashboard for your own Garmin data, built **only** with the official
 [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).
-Everything runs on your computer: your API key and your data never leave it.
+Open it with a double click, paste your API key, and it does the rest. Everything runs on your
+computer: your API key and your data never leave it.
 
 ---
 
 ## Italiano
 
 Dashboard in stile Grafana dei tuoi dati Garmin, costruita **solo** con la Garmin Connect Personal API
-ufficiale. Funziona tutto sul tuo computer: la chiave API e i dati restano lì, in un database SQLite locale.
-Interfaccia in **italiano o inglese** (selettore in alto a destra).
+ufficiale. Si apre con un doppio clic, chiede la chiave, scarica i dati e mostra la dashboard: niente terminale.
+Funziona tutto sul tuo computer: la chiave API e i dati restano lì. Interfaccia in italiano o inglese.
 
-### Cosa fa
+### Cosa serve
 
-- Scarica tutto lo storico disponibile (sonno, HRV, battito, Body Battery, stress, passi, attività,
-  VO2 max, età fitness) e poi solo i giorni nuovi.
-- Mostra una dashboard con periodi selezionabili: 7 giorni, 30 giorni, 3 mesi, 1 anno.
-- Sotto ogni grafico c'è un riassunto in parole semplici, con confronti espliciti con il periodo precedente.
-- Ogni termine tecnico ha un'icona (i) con una spiegazione semplice.
-- **I giorni in cui l'orologio non è stato indossato abbastanza vengono esclusi** da medie e grafici.
-- Calcola metriche che l'API non fornisce: carico acuto/cronico, ACWR, stato di forma.
-- Esporta i dati in Excel, CSV o JSON.
+1. **Python 3.10 o più recente.** Se non ce l'hai, scaricalo da https://www.python.org/downloads/ e installalo
+   (su Windows spunta "Add python.exe to PATH" durante l'installazione).
+2. **La tua Garmin Connect Personal API key**, dal programma
+   [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).
 
-### Requisiti
+### Come si usa
 
-- Python 3.10 o più recente
-- Una **Garmin Connect Personal API key**: la ottieni dal programma
-  [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).
+1. **Scarica il programma**: in alto in questa pagina premi il pulsante verde **Code**, poi **Download ZIP**,
+   e decomprimi la cartella dove preferisci (per esempio in Documenti).
+2. **Aprilo con un doppio clic**:
+   - **Mac**: `Garmin Dashboard` (l'app nella cartella)
+   - **Windows**: `Avvia Garmin Dashboard.bat`
+   - **Linux**: `avvia.sh`
+3. La **prima volta** il programma si prepara da solo (qualche minuto: installa le librerie che gli servono),
+   poi si apre nel browser.
+4. **Incolla la tua API key** e premi "Collega e scarica i miei dati". La chiave viene controllata subito con Garmin.
+5. Una barra mostra il **download dello storico** (di solito pochi minuti). Alla fine si apre la dashboard.
+   Due cose più lente (età fitness e tempo di recupero dai file .FIT) continuano in background:
+   puoi già usare la dashboard, un avviso in alto ti dice quando hanno finito.
 
-### Installazione
+Le volte successive basta il doppio clic: la dashboard si apre direttamente. Per scaricare i dati nuovi premi
+**Aggiorna dati**. Per uscire: **Impostazioni**, **Chiudi l'applicazione**.
 
-```bash
-git clone https://github.com/MarvinBonazzo/garmin-personal-dashboard.git
-```
+**Mac, prima apertura.** Il programma non è firmato da Apple, quindi macOS potrebbe bloccarlo. In quel caso:
+clic destro su `Garmin Dashboard`, **Apri**, poi ancora **Apri**. Sulle versioni più recenti di macOS vai invece in
+Impostazioni di Sistema, Privacy e sicurezza, e premi **Apri comunque** accanto al messaggio su Garmin Dashboard.
+Basta farlo una volta.
 
-```bash
-cd garmin-personal-dashboard
-```
+**Windows.** Resta aperta una finestra nera: è il programma che lavora, non chiuderla mentre usi la dashboard.
 
-```bash
-python3 -m venv .venv
-```
+### Cosa trovi nella dashboard
 
-```bash
-.venv/bin/pip install -r requirements.txt
-```
+- Periodi selezionabili: 7 giorni, 30 giorni, 3 mesi, 1 anno.
+- Sonno, HRV, battito a riposo, Body Battery e stress, carico di allenamento, VO2 max, passi, attività.
+- Sotto ogni grafico un riassunto in parole semplici, con confronti espliciti con il periodo precedente.
+- Un'icona (i) accanto a ogni termine tecnico, con una spiegazione semplice.
+- **I giorni in cui l'orologio non è stato indossato abbastanza sono esclusi** da medie e grafici.
+- Metriche che l'API non fornisce, calcolate dal programma: carico acuto/cronico, ACWR, stato di forma.
+- Esportazione in Excel, CSV o JSON (pulsante **Esporta**).
+- Lingua italiano o inglese (in alto a destra).
 
-Su Windows usa `.venv\Scripts\pip` e `.venv\Scripts\python` al posto di `.venv/bin/pip` e `.venv/bin/python`.
+### Impostazioni
 
-Poi copia il file di esempio e scrivi dentro la tua chiave:
+- **Cambia API key**: scollega l'account e torna alla schermata della chiave. Se colleghi un account diverso,
+  spunta "Cancella anche i dati scaricati su questo computer".
+- **Chiudi l'applicazione**: spegne il programma.
 
-```bash
-cp .env.example .env
-```
+### Privacy
 
-Apri `.env` con un editor di testo e sostituisci il testo di esempio con la tua chiave. `LINGUA` può essere `it` o `en`.
-Il file `.env` è escluso da git: **non condividerlo mai**.
-
-### Prima sincronizzazione
-
-```bash
-.venv/bin/python sync.py
-```
-
-La prima volta:
-1. cerca da quando esistono i tuoi dati giornalieri e le tue attività;
-2. scarica tutto lo storico, con una pausa tra una chiamata e l'altra per rispettare i limiti di Garmin;
-3. scarica i file .FIT delle attività per leggere il tempo di recupero (restano in `data/fit/`).
-
-Può richiedere da qualche minuto a un'ora, a seconda di quanto storico hai. Se si interrompe
-(anche per un errore 429 di Garmin), rilancialo: riparte da dove si era fermato.
-Le volte successive scarica solo i giorni nuovi più gli ultimi 3: bastano pochi secondi.
-
-### Avviare la dashboard
-
-```bash
-.venv/bin/streamlit run app.py
-```
-
-Si apre nel browser (di solito su http://localhost:8501). Per chiuderla premi `Ctrl+C` nel terminale.
-
-Dalla dashboard puoi scegliere il periodo e la lingua, premere **Aggiorna dati** per lanciare la sincronizzazione
-ed **Esporta** per scaricare i dati del periodo.
-
-### Esportare da terminale
-
-```bash
-.venv/bin/python export.py --periodo 30
-```
-
-`--periodo` può essere 7, 30, 90 o 365; `--formato` può essere `xlsx`, `csv` o `json` (senza, li crea tutti);
-`--lingua it` o `--lingua en` sceglie la lingua di fogli e colonne. I file finiscono in `export/`.
-
-### Aggiornare i dati ogni giorno in automatico
-
-**macOS (launchd).** Crea il file `~/Library/LaunchAgents/garmin.dashboard.sync.plist` con questo contenuto,
-sostituendo `/PERCORSO/garmin-personal-dashboard` con il percorso della cartella del progetto:
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>garmin.dashboard.sync</string>
-  <key>WorkingDirectory</key>
-  <string>/PERCORSO/garmin-personal-dashboard</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/PERCORSO/garmin-personal-dashboard/.venv/bin/python</string>
-    <string>sync.py</string>
-  </array>
-  <key>StartCalendarInterval</key>
-  <dict>
-    <key>Hour</key><integer>9</integer>
-    <key>Minute</key><integer>30</integer>
-  </dict>
-  <key>StandardOutPath</key>
-  <string>/PERCORSO/garmin-personal-dashboard/data/sync_automatico.log</string>
-  <key>StandardErrorPath</key>
-  <string>/PERCORSO/garmin-personal-dashboard/data/sync_automatico.log</string>
-</dict>
-</plist>
-```
-
-Poi attivalo (parte ogni giorno alle 9:30, o appena il Mac si riaccende):
-
-```bash
-launchctl load ~/Library/LaunchAgents/garmin.dashboard.sync.plist
-```
-
-Se il progetto è nella Scrivania o in Documenti e nel log trovi "Operation not permitted", dai a
-`.venv/bin/python` l'accesso in Impostazioni di Sistema, Privacy e sicurezza, Accesso completo al disco,
-oppure sposta il progetto in un'altra cartella.
-
-**Linux (cron).** `crontab -e` e aggiungi:
-`30 9 * * * cd /PERCORSO/garmin-personal-dashboard && .venv/bin/python sync.py >> data/sync_automatico.log 2>&1`
-
-**Windows.** Utilità di pianificazione: nuova attività giornaliera con programma
-`C:\PERCORSO\garmin-personal-dashboard\.venv\Scripts\python.exe`, argomento `sync.py`
-e "Inizia in" impostato sulla cartella del progetto.
+- La chiave viene salvata solo nel file `.env` nella cartella del programma, leggibile solo dal tuo utente,
+  e viene inviata solo a Garmin per ottenere l'accesso ai tuoi dati.
+- I dati scaricati restano nella cartella `data/` sul tuo computer.
+- Il programma fa solo letture: non modifica niente sul tuo account Garmin.
 
 ### Giorni senza orologio
 
@@ -155,151 +82,133 @@ stress "non classificato". Da qui il programma ricava le ore di orologio indossa
 - **esclude una notte** (sonno e HRV) se in quel giorno l'orologio è stato tolto a lungo e il sonno
   registrato dura meno di 5 ore.
 
-I giorni esclusi non entrano nelle medie e nei grafici compaiono come buchi. Le soglie sono in cima a `metrics.py`.
-L'export contiene comunque i valori originali, con le colonne `giorno_valido` e `notte_valida`.
+Le soglie sono in cima a `metrics.py`. L'export contiene comunque i valori originali, con le colonne
+`giorno_valido` e `notte_valida`.
 
-### Metriche calcolate da questo programma (non ufficiali Garmin)
+### Note
 
-- **Carico acuto / cronico**: media del carico di allenamento degli ultimi 7 / 28 giorni (i giorni di riposo contano 0).
-- **ACWR** = acuto diviso cronico. Sotto 0,8 in calo, 0,8-1,3 produttivo, 1,3-1,5 attenzione, sopra 1,5 sovraccarico.
-  Servono almeno 28 giorni di dati.
-- **Stato di forma** = zona dell'ACWR più andamento del VO2 max nelle ultime 4 settimane.
+- Il **tempo di recupero** non è un campo ufficiale dell'API: viene letto da una posizione non documentata
+  del file .FIT. Confrontalo ogni tanto con quello che mostra l'orologio.
+- Stato di forma, carico acuto/cronico e ACWR sono calcoli di questo programma, non numeri ufficiali Garmin.
+- Le attività con dati impossibili (per esempio una "corsa" a velocità da auto) sono escluse dai calcoli.
+- Non è un dispositivo medico e non dà pareri medici. Progetto indipendente, non affiliato a Garmin.
+
+### Uso avanzato (terminale)
+
+Se preferisci il terminale: crea l'ambiente con `python3 -m venv .venv` e `.venv/bin/pip install -r requirements.txt`,
+copia `.env.example` in `.env` e inserisci la chiave, poi:
+
+```bash
+.venv/bin/python sync.py
+```
+
+```bash
+.venv/bin/streamlit run app.py
+```
+
+```bash
+.venv/bin/python export.py --periodo 30 --formato xlsx
+```
+
+`sync.py` accetta `--fase base` (dati giornalieri e attività), `--fase extra` (età fitness e .FIT) o `--fase tutto` (predefinito).
+
+**Aggiornamento automatico ogni giorno.** Su Mac crea `~/Library/LaunchAgents/garmin.dashboard.sync.plist`
+(sostituisci `/PERCORSO/garmin-personal-dashboard` con la cartella del programma) e attivalo con
+`launchctl load ~/Library/LaunchAgents/garmin.dashboard.sync.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>garmin.dashboard.sync</string>
+  <key>WorkingDirectory</key><string>/PERCORSO/garmin-personal-dashboard</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/PERCORSO/garmin-personal-dashboard/.venv/bin/python</string>
+    <string>sync.py</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>/PERCORSO/garmin-personal-dashboard/data/sync_automatico.log</string>
+  <key>StandardErrorPath</key><string>/PERCORSO/garmin-personal-dashboard/data/sync_automatico.log</string>
+</dict>
+</plist>
+```
+
+Su Linux: `crontab -e` con `30 9 * * * cd /PERCORSO/garmin-personal-dashboard && .venv/bin/python sync.py`.
+Su Windows: Utilità di pianificazione, programma `.venv\Scripts\python.exe`, argomento `sync.py`,
+"Inizia in" = cartella del programma.
 
 ### File del progetto
 
 | File | Cosa fa |
 |---|---|
-| `garmin_client.py` | accesso alla Personal API: token, pause tra le chiamate, gestione del 429 |
+| `Garmin Dashboard.app`, `Avvia Garmin Dashboard.bat`, `avvia.sh` | avvio con doppio clic (Mac, Windows, Linux) |
+| `avvia.py` | prepara Python e librerie, avvia la dashboard e apre il browser |
+| `app.py` | la dashboard (Streamlit + Plotly), con le schermate della chiave e del caricamento |
 | `sync.py` | scarica i dati da Garmin nel database locale `data/garmin.db` |
+| `garmin_client.py` | accesso alla Personal API: token, verifica della chiave, pause, gestione del 429 |
+| `impostazioni.py` | salvataggio della chiave e della lingua nel file `.env` |
 | `db.py` | schema del database e funzioni per leggere e scrivere |
 | `metrics.py` | formule e parametri: giorni senza orologio, carico, ACWR, stato di forma |
 | `riassunti.py` | i riassunti a parole sotto i grafici |
 | `glossario.py` | i testi delle spiegazioni (i) e la legenda dell'export |
 | `lingua.py` | italiano / inglese |
-| `app.py` | la dashboard (Streamlit + Plotly) |
 | `export.py` | esportazione in Excel, CSV, JSON |
-
-### Note
-
-- Fa solo letture: nessuna modifica al tuo account Garmin. L'unica richiesta POST serve a ottenere il token.
-- Il **tempo di recupero** non è un campo ufficiale dell'API: viene letto da una posizione non documentata
-  del file .FIT. Confrontalo ogni tanto con quello che mostra l'orologio.
-- Le attività con dati impossibili (per esempio una "corsa" a velocità da auto) sono escluse dai calcoli.
-- Non è un dispositivo medico e non dà pareri medici.
-- Progetto indipendente, non affiliato a Garmin.
 
 ---
 
 ## English
 
 A Grafana-style dashboard for your own Garmin data, built **only** with the official Garmin Connect
-Personal API. Everything runs on your computer: your API key and data stay there, in a local SQLite database.
-The interface is in **Italian or English** (selector at the top right).
+Personal API. Double-click to open, paste your key, and it downloads your data and shows the dashboard:
+no terminal needed. Everything runs on your computer. Interface in Italian or English.
 
-### What it does
+### What you need
 
-- Downloads all available history (sleep, HRV, heart rate, Body Battery, stress, steps, activities,
-  VO2 max, fitness age), then only new days.
-- Shows a dashboard with selectable periods: 7 days, 30 days, 3 months, 1 year.
-- Every chart has a plain-language summary below it, with explicit comparisons with the previous period.
-- Every technical term has an (i) icon with a simple explanation.
-- **Days when the watch was not worn enough are left out** of averages and charts.
-- Calculates metrics the API does not provide: acute/chronic load, ACWR, training state.
-- Exports data to Excel, CSV or JSON.
+1. **Python 3.10 or newer**, from https://www.python.org/downloads/ (on Windows tick "Add python.exe to PATH").
+2. **Your Garmin Connect Personal API key**, from the
+   [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api) program.
 
-### Requirements
+### How to use it
 
-- Python 3.10 or newer
-- A **Garmin Connect Personal API key**, from the
-  [Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api) program.
+1. **Download**: press the green **Code** button at the top of this page, then **Download ZIP**, and unzip the folder.
+2. **Double-click**: `Garmin Dashboard` on Mac, `Avvia Garmin Dashboard.bat` on Windows, `avvia.sh` on Linux.
+3. The **first time** it sets itself up (a few minutes), then opens in your browser.
+4. Choose **English** at the top, **paste your API key** and press "Connect and download my data".
+5. A progress bar shows the **history download** (usually a few minutes), then the dashboard opens.
+   Fitness age and recovery time (.FIT files) keep downloading in the background while you use it.
 
-### Installation
+Next time just double-click. Press **Refresh data** to get new data; quit with **Settings**, **Quit the application**.
 
-```bash
-git clone https://github.com/MarvinBonazzo/garmin-personal-dashboard.git
-```
+**Mac, first launch.** The app is not signed by Apple, so macOS may block it: right-click `Garmin Dashboard`,
+**Open**, then **Open** again; on recent macOS versions go to System Settings, Privacy & Security, and press
+**Open Anyway**. You only need to do this once.
 
-```bash
-cd garmin-personal-dashboard
-```
+**Windows.** A black window stays open: that's the program running, don't close it while you use the dashboard.
 
-```bash
-python3 -m venv .venv
-```
+### Privacy
 
-```bash
-.venv/bin/pip install -r requirements.txt
-```
-
-On Windows use `.venv\Scripts\pip` and `.venv\Scripts\python` instead of `.venv/bin/pip` and `.venv/bin/python`.
-
-Then copy the example file and put your key in it:
-
-```bash
-cp .env.example .env
-```
-
-Open `.env` in a text editor and replace the placeholder with your key. Set `LINGUA=en` for English.
-`.env` is excluded from git: **never share it**.
-
-### First sync
-
-```bash
-.venv/bin/python sync.py
-```
-
-The first run finds how far back your data goes, downloads the whole history (pausing between calls to
-respect Garmin's limits) and downloads activity .FIT files to read recovery time (kept in `data/fit/`).
-It can take from a few minutes to an hour. If it stops (for example on a Garmin 429 error), run it again:
-it resumes where it stopped. Later runs only fetch new days plus the last 3 and take a few seconds.
-
-### Start the dashboard
-
-```bash
-.venv/bin/streamlit run app.py
-```
-
-It opens in your browser (usually http://localhost:8501). Press `Ctrl+C` in the terminal to stop it.
-From the dashboard you can pick period and language, press **Refresh data** to sync and **Export** to download the period's data.
-
-### Export from the terminal
-
-```bash
-.venv/bin/python export.py --period 30 --language en
-```
-
-`--period` can be 7, 30, 90 or 365; `--format` can be `xlsx`, `csv` or `json` (omit it to create all three).
-Files are saved in `export/`.
-
-### Daily automatic sync
-
-Use the macOS launchd file, the Linux cron line or the Windows Task Scheduler setup described in the
-Italian section above: they are the same, just replace `/PERCORSO/garmin-personal-dashboard`
-with the path of your project folder.
+The key is saved only in the `.env` file in the program folder and is sent only to Garmin. Downloaded data stays
+in the `data/` folder on your computer. The program is read-only: nothing on your Garmin account is changed.
 
 ### Days without the watch
 
-Garmin only measures stress while the watch is on your wrist; time without it ends up as "uncategorized"
-stress. From this the program derives the hours the watch was worn and:
-- **leaves out a day** (steps, stress, Body Battery, heart rate, calories) if the watch went unmeasured
-  for more than 5 hours, or if the day is not over yet;
-- **leaves out a night** (sleep and HRV) if the watch was off for long that day and the recorded sleep is under 5 hours.
-
-Thresholds are at the top of `metrics.py`. Exports keep the original values, with `day_valid` and `night_valid` columns.
-
-### Metrics calculated by this program (not official Garmin)
-
-- **Acute / chronic load**: average training load of the last 7 / 28 days (rest days count as 0).
-- **ACWR** = acute divided by chronic. Below 0.8 detraining, 0.8-1.3 productive, 1.3-1.5 caution, above 1.5 overload.
-- **Training state** = ACWR zone plus VO2 max trend over the last 4 weeks.
+Garmin only measures stress while the watch is on your wrist. From this the program works out the hours the watch
+was worn and leaves out days with more than 5 unmeasured hours (and today, which isn't over yet), and nights when
+the watch was off for long that day and the recorded sleep is under 5 hours. Thresholds are at the top of `metrics.py`.
 
 ### Notes
 
-- Read-only: nothing on your Garmin account is changed. The only POST request gets the access token.
 - **Recovery time** is not an official API field: it is read from an undocumented location in the .FIT file.
-- Activities with impossible data (for example a "run" at car speed) are left out of calculations.
-- Not a medical device and not medical advice.
-- Independent project, not affiliated with Garmin.
+- Training state, acute/chronic load and ACWR are calculated by this program, not official Garmin numbers.
+- Not a medical device and not medical advice. Independent project, not affiliated with Garmin.
+
+### Advanced use (terminal)
+
+See the Italian section above for the terminal commands (`sync.py`, `streamlit run app.py`, `export.py`)
+and the daily automatic sync setup: they are the same in both languages.
 
 ## License
 

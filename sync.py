@@ -437,7 +437,8 @@ def main():
             db.scrivi_meta(conn, "versione_schema", "3")
 
         # 1. Limiti dello storico (solo la prima volta)
-        progresso(conn, "storico", 0, 1)
+        if fase != "extra":
+            progresso(conn, "storico", 0, 1)
         if not db.leggi_meta(conn, "primo_giorno_giornaliero"):
             db.scrivi_meta(conn, "primo_giorno_giornaliero", cerca_primo_giorno(client).isoformat())
         if not db.leggi_meta(conn, "prima_attivita"):
@@ -446,7 +447,8 @@ def main():
         scrivi(tr("Dati giornalieri dal", "Daily data from") + f" {primo}, "
                + tr("attività dal", "activities from") + f" {db.leggi_meta(conn, 'prima_attivita')}")
 
-        progresso(conn, "storico", 1, 1)
+        if fase != "extra":
+            progresso(conn, "storico", 1, 1)
 
         # 2. Dati giornalieri e attività (fase base)
         if fase in ("base", "tutto"):
