@@ -9,3 +9,7 @@ font = "sans serif"
 
 [browser]
 gatherUsageStats = false
+
+[client]
+# Nasconde il pulsante "Deploy" e il menu per sviluppatori: è un'app personale
+toolbarMode = "minimal"

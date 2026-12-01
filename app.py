@@ -16,8 +16,12 @@ Tutti i testi sono scritti con tr("italiano", "english"): la lingua si sceglie i
 """
 
 import os
+import signal
+import sqlite3
 import subprocess
 import sys
+import threading
+import time
 from datetime import date
 from html import escape
 
@@ -29,10 +33,13 @@ from plotly.subplots import make_subplots
 import db
 import export
 import glossario
+import impostazioni
 import lingua
 import metrics
 import riassunti
+from garmin_client import verifica_chiave
 from lingua import TIPI_ATTIVITA, data_lunga, num, tr, traduci
+from sync import FILE_BLOCCO, sync_in_corso
 
 # ======================================================================
 # 1. IMPOSTAZIONI E STILE
@@ -110,10 +117,161 @@ def carica(versione):
     return dati
 
 
-if not db.PERCORSO_DB.exists():
-    st.title("Garmin dashboard")
-    st.warning(tr("Non ci sono ancora dati. Lancia prima la sincronizzazione:  `.venv/bin/python sync.py`",
-                  "No data yet. Run the sync first:  `.venv/bin/python sync.py`"))
+# ======================================================================
+# PRIMO AVVIO: schermata della chiave API e caricamento dei dati
+# ======================================================================
+LOG_SYNC = db.PERCORSO_DB.parent / "sync.log"
+
+# Cosa stiamo scaricando, per la barra di avanzamento: (inizio %, fine %, descrizione)
+FASI = {
+    "storico": (0, 5, ("Cerco da quando esistono i tuoi dati", "Finding how far back your data goes")),
+    "sonno": (5, 25, ("Sonno", "Sleep")),
+    "hrv": (25, 40, ("HRV", "HRV")),
+    "giornaliero": (40, 60, ("Battito, passi, stress e Body Battery", "Heart rate, steps, stress and Body Battery")),
+    "vo2max": (60, 70, ("VO2 max", "VO2 max")),
+    "attivita": (70, 100, ("Attività", "Activities")),
+    "eta_fitness": (0, 100, ("Età fitness", "Fitness age")),
+    "fit": (0, 100, ("Tempo di recupero dai file .FIT", "Recovery time from .FIT files")),
+}
+
+
+def selettore_lingua():
+    st.segmented_control("Lingua / Language", ["it", "en"], key="lingua_scelta", label_visibility="collapsed",
+                         format_func=lambda x: {"it": "Italiano", "en": "English"}[x])
+    if not st.session_state.get("lingua_scelta"):   # se si deseleziona, resta la lingua precedente
+        st.session_state["lingua_scelta"] = lingua.attuale()
+
+
+def ambiente_sync():
+    """Variabili per i processi di sync: la chiave (dal file .env) e la lingua scelta."""
+    return {**os.environ, **impostazioni.leggi(), "LINGUA": lingua.attuale()}
+
+
+def avvia_in_background(fase):
+    """Lancia sync.py senza aspettarlo: continua anche mentre usi la dashboard."""
+    LOG_SYNC.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOG_SYNC, "a", encoding="utf-8") as log:
+        # Il processo resta staccato dalla dashboard: continua anche se chiudi la pagina
+        staccato = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+                    if os.name == "nt" else {"start_new_session": True})
+        subprocess.Popen([sys.executable, "sync.py", "--fase", fase], stdout=log, stderr=subprocess.STDOUT,
+                         env=ambiente_sync(), **staccato)
+
+
+def leggi_meta_veloce(chiave):
+    """Legge una voce dei meta senza caricare tutto il database."""
+    if not db.PERCORSO_DB.exists():
+        return None
+    try:
+        with sqlite3.connect(db.PERCORSO_DB, timeout=5) as conn:
+            riga = conn.execute("SELECT valore FROM meta WHERE chiave=?", (chiave,)).fetchone()
+        return riga[0] if riga else None
+    except sqlite3.Error:
+        return None
+
+
+def percentuale(fase, n, totale):
+    da, a, _ = FASI.get(fase, (0, 100, ("", "")))
+    return int(da + (a - da) * (n / totale if totale else 0))
+
+
+def descrizione(fase):
+    return tr(*FASI.get(fase, (0, 0, (fase, fase)))[2])
+
+
+def schermata_chiave():
+    """Prima schermata: chiede la Garmin Personal API key, la verifica e la salva sul computer."""
+    _, centro, _ = st.columns([1, 2, 1])
+    with centro:
+        st.write("")
+        selettore_lingua()
+        st.markdown(f"## {tr('Collega il tuo account Garmin', 'Connect your Garmin account')}")
+        st.markdown(tr(
+            "Per vedere i tuoi dati serve la tua **Garmin Connect Personal API key**. "
+            "Se non ce l'hai, la ottieni dal programma "
+            "[Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).",
+            "To see your data you need your **Garmin Connect Personal API key**. "
+            "If you don't have one, get it from the "
+            "[Garmin Connect Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api) program."))
+        with st.form("chiave"):
+            chiave = st.text_input(tr("La tua API key", "Your API key"), type="password",
+                                   placeholder=tr("Incolla qui la chiave", "Paste the key here"))
+            inviata = st.form_submit_button(tr("Collega e scarica i miei dati", "Connect and download my data"),
+                                            type="primary", width="stretch")
+        st.caption(tr(
+            "La chiave viene salvata solo su questo computer (nel file .env della cartella del programma) "
+            "e viene inviata solo a Garmin. Il programma legge i dati, non modifica niente sul tuo account.",
+            "The key is saved only on this computer (in the .env file in the program folder) and is sent only "
+            "to Garmin. The program reads your data, it does not change anything on your account."))
+        if inviata:
+            with st.spinner(tr("Controllo la chiave con Garmin...", "Checking the key with Garmin...")):
+                valida, messaggio = verifica_chiave(chiave)
+            if valida:
+                impostazioni.salva(GARMIN_API_KEY=chiave.strip(), LINGUA=lingua.attuale())
+                st.rerun()
+            else:
+                st.error(messaggio)
+
+
+def schermata_caricamento():
+    """Seconda schermata: scarica lo storico principale mostrando una barra di avanzamento.
+    Le parti lente (età fitness e file .FIT) continuano poi in background."""
+    _, centro, _ = st.columns([1, 2, 1])
+    with centro:
+        st.write("")
+        st.markdown(f"## {tr('Sto scaricando i tuoi dati', 'Downloading your data')}")
+        st.markdown(tr(
+            "Scarico tutto lo storico di sonno, HRV, battito, passi e attività. Di solito servono **pochi minuti**: "
+            "puoi lasciare aperta questa pagina, la dashboard si apre da sola alla fine.",
+            "I'm downloading your full history of sleep, HRV, heart rate, steps and activities. It usually takes "
+            "**a few minutes**: keep this page open, the dashboard opens by itself when it's done."))
+        barra = st.progress(0, text=tr("Avvio...", "Starting..."))
+        dettagli = st.empty()
+
+        if sync_in_corso():
+            # Un sync è già partito (per esempio da un'altra scheda): seguiamo il suo avanzamento
+            while sync_in_corso():
+                valore = leggi_meta_veloce("progresso") or ""
+                parti = valore.split("|")
+                if len(parti) == 3:
+                    fase, n, totale = parti[0], int(parti[1]), int(parti[2])
+                    barra.progress(percentuale(fase, n, totale), text=descrizione(fase))
+                time.sleep(2)
+            st.rerun()
+
+        processo = subprocess.Popen([sys.executable, "sync.py", "--fase", "base"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, bufsize=1, env=ambiente_sync())
+        ultime = []
+        for riga in processo.stdout:
+            riga = riga.rstrip()
+            if riga.startswith("@@PROGRESSO|"):
+                _, fase, n, totale = riga.split("|")
+                barra.progress(percentuale(fase, int(n), int(totale)),
+                               text=f"{descrizione(fase)} ({n}/{totale})")
+            elif riga.strip():
+                ultime.append(riga)
+                dettagli.caption(ultime[-1])
+        processo.wait()
+        if processo.returncode == 0:
+            barra.progress(100, text=tr("Fatto!", "Done!"))
+            avvia_in_background("extra")      # età fitness e tempo di recupero, senza farti aspettare
+            st.cache_data.clear()
+            time.sleep(1)
+            st.rerun()
+        else:
+            st.error(tr("Il download si è fermato. Quello che è stato scaricato è salvato: premi 'Riprova' per continuare.",
+                        "The download stopped. What was downloaded is saved: press 'Try again' to continue."))
+            st.code("\n".join(ultime[-8:]), language=None)
+            if st.button(tr("Riprova", "Try again"), type="primary"):
+                st.rerun()
+
+
+# Se manca la chiave: prima schermata. Se mancano i dati: schermata di caricamento.
+if not impostazioni.chiave_presente():
+    schermata_chiave()
+    st.stop()
+if not (leggi_meta_veloce("base_completata") or leggi_meta_veloce("ultimo_sync")):
+    schermata_caricamento()
     st.stop()
 
 VERSIONE = versione_db()
@@ -248,12 +406,9 @@ def linea(nome, serie, colore, formato_hover, larghezza=2, tratteggio=None, punt
 # ======================================================================
 st.markdown(f"<h3 style='margin:0 0 6px 0'>{tr('Il mio Garmin', 'My Garmin')}</h3>", unsafe_allow_html=True)
 
-c1, c2, c3, c4, c5 = st.columns([3.4, 3, 1.2, 1.1, 0.9], vertical_alignment="center")
+c1, c2, c3, c4, c5, c6 = st.columns([3.2, 3, 1.2, 1, 1.2, 1.3], vertical_alignment="center")
 with c5:
-    st.segmented_control("Lingua / Language", ["it", "en"], key="lingua_scelta", label_visibility="collapsed",
-                         format_func=lambda x: {"it": "IT", "en": "EN"}[x])
-    if not st.session_state.get("lingua_scelta"):   # se si deseleziona, resta la lingua precedente
-        st.session_state["lingua_scelta"] = lingua.attuale()
+    selettore_lingua()
 with c1:
     GIORNI = st.segmented_control(tr("Periodo", "Period"), PERIODI, default=30, format_func=nome_periodo,
                                   label_visibility="collapsed") or 30
@@ -288,10 +443,40 @@ with c2:
     if esclusi_periodo:
         testo += "<br>" + tr(f"Giorni esclusi nel periodo: {len(esclusi_periodo)}",
                              f"Excluded days in this period: {len(esclusi_periodo)}") + info("orologio_indossato")
+    # Download ancora in corso in background (età fitness, tempo di recupero)
+    SYNC_ATTIVO = sync_in_corso()
+    if SYNC_ATTIVO:
+        parti = (leggi_meta_veloce("progresso") or "").split("|")
+        if len(parti) == 3:
+            testo += ("<br><span class='avviso'>" + tr("Download in background", "Downloading in background")
+                      + f": {descrizione(parti[0]).lower()} {parti[1]}/{parti[2]}. "
+                      + tr("Ricarica la pagina per vedere i nuovi dati.", "Reload the page to see new data.") + "</span>")
     st.markdown(f"<div class='barra'>{testo}</div>", unsafe_allow_html=True)
 
 with c3:
-    aggiorna = st.button(tr("Aggiorna dati", "Refresh data"), width="stretch")
+    aggiorna = st.button(tr("Aggiorna dati", "Refresh data"), width="stretch", disabled=SYNC_ATTIVO,
+                         help=tr("Un download è già in corso", "A download is already running") if SYNC_ATTIVO else None)
+
+with c6:
+    with st.popover(tr("Impostazioni", "Settings"), width="stretch"):
+        st.markdown(f"**{tr('Account Garmin', 'Garmin account')}**")
+        cancella = st.checkbox(tr("Cancella anche i dati scaricati su questo computer",
+                                  "Also delete the data downloaded on this computer"),
+                               help=tr("Da fare se colleghi un account diverso.", "Do this if you connect a different account."))
+        if st.button(tr("Cambia API key", "Change API key"), width="stretch", disabled=SYNC_ATTIVO):
+            impostazioni.rimuovi_chiave()
+            if cancella:
+                db.PERCORSO_DB.unlink(missing_ok=True)
+                for f in (db.PERCORSO_DB.parent / "fit").glob("*.fit"):
+                    f.unlink()
+            st.cache_data.clear()
+            st.rerun()
+        st.divider()
+        if st.button(tr("Chiudi l'applicazione", "Quit the application"), width="stretch"):
+            st.success(tr("Applicazione chiusa: puoi chiudere questa scheda del browser.",
+                          "Application closed: you can close this browser tab."))
+            # Ferma il server dopo un secondo (il tempo di mostrare il messaggio)
+            threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
 
 with c4:
     with st.popover(tr("Esporta", "Export"), width="stretch"):
@@ -311,10 +496,11 @@ if aggiorna:
     with st.status(tr("Sincronizzazione in corso...", "Sync in progress..."), expanded=True) as stato:
         righe = []
         riquadro_log = st.empty()
-        ambiente = {**os.environ, "LINGUA": lingua.attuale()}
         processo = subprocess.Popen([sys.executable, "sync.py"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, bufsize=1, env=ambiente)
+                                    text=True, bufsize=1, env=ambiente_sync())
         for riga in processo.stdout:
+            if riga.startswith("@@PROGRESSO|"):
+                continue          # righe tecniche per la barra di avanzamento
             righe.append(riga.rstrip())
             riquadro_log.code("\n".join(righe[-15:]), language=None)
         processo.wait()

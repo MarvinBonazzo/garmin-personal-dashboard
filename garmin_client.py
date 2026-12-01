@@ -40,6 +40,30 @@ class TroppeRichieste(Exception):
     """Garmin ha risposto 429 (troppe richieste) anche dopo tutti i tentativi."""
 
 
+def verifica_chiave(chiave):
+    """Controlla una API key chiedendo un token a Garmin (che poi viene buttato).
+    Restituisce (True, None) se funziona, altrimenti (False, messaggio da mostrare).
+    La chiave non viene mai stampata né salvata qui."""
+    chiave = (chiave or "").strip()
+    if not chiave:
+        return False, tr("Inserisci la chiave.", "Please enter the key.")
+    try:
+        risposta = requests.post(TOKEN_URL, headers={"Authorization": f"ApiKey {chiave}"}, timeout=TIMEOUT)
+    except requests.RequestException:
+        return False, tr("Non riesco a contattare Garmin: controlla la connessione a internet.",
+                         "Cannot reach Garmin: check your internet connection.")
+    if risposta.status_code == 200 and risposta.text.strip():
+        return True, None
+    if risposta.status_code in (400, 401, 403):
+        return False, tr("Garmin non ha accettato questa chiave. Controlla di averla copiata tutta, senza spazi.",
+                         "Garmin did not accept this key. Check that you copied all of it, without spaces.")
+    if risposta.status_code == 429:
+        return False, tr("Troppe richieste a Garmin: aspetta qualche minuto e riprova.",
+                         "Too many requests to Garmin: wait a few minutes and try again.")
+    return False, tr(f"Garmin ha risposto con un errore (HTTP {risposta.status_code}). Riprova più tardi.",
+                     f"Garmin answered with an error (HTTP {risposta.status_code}). Try again later.")
+
+
 class GarminClient:
     def __init__(self):
         # Carica le variabili dal file .env nella cartella corrente

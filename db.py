@@ -84,7 +84,8 @@ COLONNE_AGGIUNTE = {"giornaliero": {"ore_indossato": "REAL", "ore_giornata": "RE
 def connetti():
     """Apre il database (e lo crea con tutte le tabelle se non esiste)."""
     PERCORSO_DB.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(PERCORSO_DB)
+    # timeout: se un altro processo sta scrivendo (es. il sync in background), aspetta invece di dare errore
+    conn = sqlite3.connect(PERCORSO_DB, timeout=60)
     conn.executescript(SCHEMA)
     for tabella, colonne in COLONNE_AGGIUNTE.items():
         esistenti = {r[1] for r in conn.execute(f"PRAGMA table_info({tabella})")}

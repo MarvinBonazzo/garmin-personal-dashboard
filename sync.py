@@ -18,7 +18,9 @@ Fa solo letture (GET). L'unica POST è quella per ottenere il token.
 Avvio:  .venv/bin/python sync.py
 """
 
+import argparse
 import io
+import os
 import sys
 import zipfile
 from datetime import date, datetime, timedelta, timezone
@@ -41,6 +43,46 @@ TENTATIVI_STORICO = [30, 90, 180, 365, 730, 1095, 1460, 1825, 2190, 2555, 2920, 
 BLOCCO = {"sonno": 31, "hrv": 365, "giornaliero": 365, "vo2max": 365}
 
 OGGI = date.today()
+
+
+FILE_BLOCCO = Path("data/sync.lock")   # esiste mentre una sincronizzazione è in corso
+
+
+def progresso(conn, fase, n, totale):
+    """Avanzamento leggibile dalla dashboard: una riga speciale per la barra di avanzamento
+    (quando la dashboard aspetta il sync) e una voce nel database (quando il sync va in background)."""
+    print(f"@@PROGRESSO|{fase}|{n}|{totale}", flush=True)
+    db.scrivi_meta(conn, "progresso", f"{fase}|{n}|{totale}")
+
+
+def processo_attivo(pid):
+    """True se il processo con questo numero esiste ancora."""
+    if os.name == "nt":   # Windows
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)   # permesso di sola lettura
+        if not handle:
+            return False
+        codice = ctypes.c_ulong()
+        kernel32.GetExitCodeProcess(handle, ctypes.byref(codice))
+        kernel32.CloseHandle(handle)
+        return codice.value == 259                          # 259 = ancora in esecuzione
+    try:
+        os.kill(pid, 0)   # macOS/Linux: il "segnale 0" non fa nulla, controlla solo che il processo esista
+        return True
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+
+
+def sync_in_corso():
+    """True se un'altra sincronizzazione sta già girando (il suo numero di processo è nel file di blocco)."""
+    if not FILE_BLOCCO.exists():
+        return False
+    try:
+        pid = int(FILE_BLOCCO.read_text().strip())
+    except ValueError:
+        return False
+    return pid != os.getpid() and processo_attivo(pid)   # se no: file vecchio di un sync interrotto
 
 
 def scrivi(testo):
@@ -262,6 +304,7 @@ def scarica_giornalieri(client, conn, primo_giorno):
             db.salva(conn, tabella, righe)
             db.scrivi_meta(conn, f"scaricato_{tipo}", fine.isoformat())
             scrivi(f"  {tipo:12} [{n}/{len(pezzi)}] {inizio} → {fine}: {len(righe)} " + tr("giorni", "days"))
+            progresso(conn, tipo, n, len(pezzi))
 
 
 def scarica_eta_fitness(client, conn, primo_giorno):
@@ -282,6 +325,7 @@ def scarica_eta_fitness(client, conn, primo_giorno):
                                       "eta_raggiungibile": round(e["achievableFitnessAge"], 1)
                                       if e.get("achievableFitnessAge") is not None else None}])
         db.scrivi_meta(conn, "scaricato_eta_fitness", g.isoformat())
+        progresso(conn, "eta_fitness", n, len(giorni))
         if n % 10 == 0 or n == len(giorni):
             scrivi(tr("  età fitness  ", "  fitness age  ") + f"[{n}/{len(giorni)}] " + tr("fino al", "up to") + f" {g}")
 
@@ -305,6 +349,7 @@ def scarica_attivita(client, conn):
         lista = r.json()
         db.salva(conn, "attivita", [riga_attivita(a) for a in lista])
         totale += len(lista)
+        progresso(conn, "attivita", totale, totale + (PAGINA if len(lista) == PAGINA else 0))
         if len(lista) < PAGINA:
             break
         pagina += PAGINA
@@ -347,6 +392,7 @@ def scarica_fit(client, conn, primo_giorno):
                     recupero = None
         # fit_letto=1 anche se il file non c'è (es. attività inserite a mano): non lo richiediamo più
         db.salva(conn, "attivita", [{"id": id_attivita, "recupero_min": recupero, "fit_letto": 1}])
+        progresso(conn, "fit", n, len(da_fare))
         if n % 10 == 0 or n == len(da_fare):
             scrivi(f"  .FIT        [{n}/{len(da_fare)}] " + tr("fino al", "up to") + f" {giorno}")
 
@@ -367,6 +413,19 @@ def riepilogo(conn):
 
 
 def main():
+    # --fase base  : storico, dati giornalieri e attività (pochi minuti: serve per aprire la dashboard)
+    # --fase extra : età fitness e file .FIT per il tempo di recupero (può durare a lungo, va in background)
+    # --fase tutto : entrambe (predefinito; è quello che usa l'aggiornamento automatico)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fase", choices=["base", "extra", "tutto"], default="tutto")
+    fase = parser.parse_args().fase
+
+    if sync_in_corso():
+        scrivi(tr("Una sincronizzazione è già in corso: aspetta che finisca.", "A sync is already running: wait for it to finish."))
+        sys.exit(3)
+    FILE_BLOCCO.parent.mkdir(parents=True, exist_ok=True)
+    FILE_BLOCCO.write_text(str(os.getpid()))
+
     conn = db.connetti()
     client = GarminClient()
     try:
@@ -378,6 +437,7 @@ def main():
             db.scrivi_meta(conn, "versione_schema", "3")
 
         # 1. Limiti dello storico (solo la prima volta)
+        progresso(conn, "storico", 0, 1)
         if not db.leggi_meta(conn, "primo_giorno_giornaliero"):
             db.scrivi_meta(conn, "primo_giorno_giornaliero", cerca_primo_giorno(client).isoformat())
         if not db.leggi_meta(conn, "prima_attivita"):
@@ -386,17 +446,26 @@ def main():
         scrivi(tr("Dati giornalieri dal", "Daily data from") + f" {primo}, "
                + tr("attività dal", "activities from") + f" {db.leggi_meta(conn, 'prima_attivita')}")
 
-        # 2. Dati giornalieri, attività, età fitness, .FIT
-        scrivi(tr("\nDati giornalieri:", "\nDaily data:"))
-        scarica_giornalieri(client, conn, primo)
-        scrivi(tr("\nAttività:", "\nActivities:"))
-        scarica_attivita(client, conn)
-        scrivi(tr("\nEtà fitness:", "\nFitness age:"))
-        scarica_eta_fitness(client, conn, primo)
-        scrivi(tr("\nFile .FIT (tempo di recupero):", "\n.FIT files (recovery time):"))
-        scarica_fit(client, conn, primo)
+        progresso(conn, "storico", 1, 1)
 
-        db.scrivi_meta(conn, "ultimo_sync", datetime.now().strftime("%Y-%m-%d %H:%M"))
+        # 2. Dati giornalieri e attività (fase base)
+        if fase in ("base", "tutto"):
+            scrivi(tr("\nDati giornalieri:", "\nDaily data:"))
+            scarica_giornalieri(client, conn, primo)
+            scrivi(tr("\nAttività:", "\nActivities:"))
+            scarica_attivita(client, conn)
+            db.scrivi_meta(conn, "base_completata", "1")
+            db.scrivi_meta(conn, "ultimo_sync", datetime.now().strftime("%Y-%m-%d %H:%M"))
+
+        # 3. Età fitness e .FIT (fase extra)
+        if fase in ("extra", "tutto"):
+            scrivi(tr("\nEtà fitness:", "\nFitness age:"))
+            scarica_eta_fitness(client, conn, primo)
+            scrivi(tr("\nFile .FIT (tempo di recupero):", "\n.FIT files (recovery time):"))
+            scarica_fit(client, conn, primo)
+            db.scrivi_meta(conn, "ultimo_sync", datetime.now().strftime("%Y-%m-%d %H:%M"))
+
+        db.scrivi_meta(conn, "progresso", "completato")
         riepilogo(conn)
         scrivi(tr("\nSincronizzazione completata.", "\nSync completed."))
     except TroppeRichieste as e:
@@ -413,6 +482,7 @@ def main():
         sys.exit(1)
     finally:
         conn.close()
+        FILE_BLOCCO.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

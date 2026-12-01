@@ -1,0 +1,12 @@
+#!/bin/bash
+# Avvio di Garmin Dashboard su Mac: va nella cartella del progetto e lancia avvia.py.
+cd "$(dirname "$0")/../../.." || exit 1
+# Le app aperte dal Finder hanno un PATH minimo: aggiungiamo le cartelle dove di solito c'è Python
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.pyenv/shims:/Library/Frameworks/Python.framework/Versions/Current/bin:$PATH"
+PYTHON="$(command -v python3)"
+if [ -z "$PYTHON" ]; then
+  osascript -e 'display dialog "Serve Python 3.10 o più recente: scaricalo da python.org e poi riapri Garmin Dashboard. / Python 3.10 or newer is needed: download it from python.org, then open Garmin Dashboard again." with title "Garmin Dashboard" buttons {"OK"} with icon stop'
+  open "https://www.python.org/downloads/"
+  exit 1
+fi
+exec "$PYTHON" avvia.py
