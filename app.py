@@ -44,7 +44,7 @@ import lingua
 import metrics
 import riassunti
 from garmin_client import verifica_chiave
-from lingua import TIPI_ATTIVITA, data_lunga, num, tr, traduci
+from lingua import TIPI_ATTIVITA, data_estesa, data_lunga, num, tr, traduci
 from sync import sync_in_corso
 
 # ======================================================================
@@ -148,7 +148,11 @@ st.markdown(f"""
       background: #22252b; color: {TESTO}; border: 1px solid #3a3f45; border-radius: 4px; padding: 10px 12px;
       font-size: 12.5px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left;
       box-shadow: 0 6px 18px rgba(0,0,0,.45); transition: opacity .12s; }}
-  .info:hover .tip {{ visibility: visible; opacity: 1; }}
+  .info:hover .tip {{ visibility: visible; opacity: 1; transition-delay: 0s; }}
+  /* La finestra resta aperta mentre ci porti sopra il cursore: un "ponte" invisibile copre lo spazio
+     tra l'icona e la finestra, e la chiusura aspetta un attimo */
+  .info .tip {{ transition: opacity .15s ease .25s, visibility 0s linear .4s; cursor: text; }}
+  .info .tip::before {{ content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 14px; }}
   /* Nelle colonne a destra il fumetto si apre verso sinistra, per non uscire dallo schermo */
   [data-testid="stColumn"]:nth-last-child(-n+2) .info .tip {{ left: auto; right: -10px; }}
   /* Riquadri statistici */
@@ -380,12 +384,23 @@ def schermata_caricamento():
                 dettagli.caption(ultime[-1])
         processo.wait()
         if processo.returncode == 0:
-            barra.progress(100, text=tr("Fatto!", "Done!"))
+            # Prima di aprire la dashboard prepariamo tutto quello che le serve (dettagli del giorno
+            # e dati in memoria): così, finita la barra, compare subito senza un secondo caricamento.
+            barra.progress(97, text=tr("Preparo la dashboard...", "Preparing the dashboard..."))
+            try:
+                with sqlite3.connect(DB, timeout=10) as conn:
+                    ultimo = conn.execute("SELECT MAX(data) FROM (SELECT data FROM sonno UNION SELECT data FROM giornaliero)"
+                                          " WHERE data <= ?", (oggi().isoformat(),)).fetchone()[0]
+                if ultimo:
+                    giorno.dati_giorno(DB, date.fromisoformat(ultimo), chiave_attuale())
+                carica(str(DB), versione_db())      # dopo i dettagli del giorno, che modificano il database
+            except Exception:
+                pass                                # se qualcosa va storto, la dashboard li caricherà da sola
             if not WEB:
                 # Età fitness e tempo di recupero (lenti) continuano in background.
                 # Sul sito li saltiamo: la visita deve essere veloce.
                 avvia_in_background("extra")
-            time.sleep(1)
+            barra.progress(100, text=tr("Fatto!", "Done!"))
             schermo.empty()
             st.rerun()
         else:
@@ -408,6 +423,7 @@ if not (leggi_meta_veloce("base_completata") or leggi_meta_veloce("ultimo_sync")
 VERSIONE = versione_db()
 DATI = carica(str(DB), VERSIONE)
 META = DATI["meta"]
+lingua.imposta_unita(META.get("sistema_misura"))      # km o miglia, come su Garmin Connect
 
 
 # ======================================================================
@@ -429,9 +445,37 @@ def nota(frasi):
                     + "".join(f"<li>{f}</li>" for f in resto) + "</ul></div>", unsafe_allow_html=True)
 
 
-def vuoto():
-    st.markdown(f"<div class='vuoto'>{tr('Dati insufficienti per questo periodo', 'Not enough data for this period')}</div>",
-                unsafe_allow_html=True)
+# Dati che alcuni orologi non misurano: se non ce n'è nemmeno uno nel database, lo diciamo chiaramente
+# invece di un generico "dati insufficienti". (tabella, colonna, messaggio italiano, messaggio inglese)
+MAI_MISURATO = {
+    "sonno": ("sonno", "totale_min", "Nessun sonno registrato: per averlo, indossa l'orologio anche di notte.",
+              "No sleep recorded: to get it, wear the watch at night too."),
+    "hrv": ("hrv", "media_notte_ms", "Il tuo orologio non misura l'HRV notturna (serve un modello con HRV Status).",
+            "Your watch doesn't measure overnight HRV (a model with HRV Status is needed)."),
+    "battito": ("giornaliero", "battito_riposo", "Nessun battito a riposo registrato.", "No resting heart rate recorded."),
+    "bb": ("giornaliero", "bb_max", "Il tuo orologio non misura la Body Battery.", "Your watch doesn't measure Body Battery."),
+    "carico": ("attivita", "carico", "Garmin non calcola il carico di allenamento per il tuo orologio o per le tue attività.",
+               "Garmin doesn't calculate training load for your watch or your activities."),
+    "vo2": ("forma", "vo2max", "Nessun VO2 max: Garmin lo calcola dopo corse all'aperto con GPS e battito "
+            "(o uscite in bici con misuratore di potenza).",
+            "No VO2 max: Garmin calculates it after outdoor runs with GPS and heart rate "
+            "(or rides with a power meter)."),
+    "passi": ("giornaliero", "passi", "Nessun dato di passi registrato.", "No step data recorded."),
+}
+
+
+def mai_misurato(chiave):
+    tabella, colonna, _, _ = MAI_MISURATO[chiave]
+    df = DATI["grezzi"][tabella]
+    return df.empty or colonna not in df.columns or pd.to_numeric(df[colonna], errors="coerce").notna().sum() == 0
+
+
+def vuoto(chiave=None):
+    if chiave and mai_misurato(chiave):
+        testo = tr(*MAI_MISURATO[chiave][2:])
+    else:
+        testo = tr("Dati insufficienti per questo periodo", "Not enough data for this period")
+    st.markdown(f"<div class='vuoto'>{testo}</div>", unsafe_allow_html=True)
 
 
 def ore_min(minuti):
@@ -635,8 +679,10 @@ else:
 NECESSARIO_DAL = min(PREC_INIZIO, INIZIO - pd.Timedelta(days=28))
 
 with area_informazioni.container():
-    testo = (f"{tr('Ultimo aggiornamento', 'Last update')}: <b>{META.get('ultimo_sync', tr('mai', 'never'))}</b> · "
-             f"{tr('Dati scaricati dal', 'Data downloaded from')}: <b>{data_lunga(COPERTURA)}</b>")
+    ultimo_sync = META.get("ultimo_sync")
+    ultimo_sync = data_estesa(pd.Timestamp(ultimo_sync), con_ora=True) if ultimo_sync else tr("mai", "never")
+    testo = (f"{tr('Ultimo aggiornamento', 'Last update')}: <b>{ultimo_sync}</b> · "
+             f"{tr('Dati scaricati dal', 'Data downloaded from')}: <b>{data_estesa(COPERTURA)}</b>")
     primo_dato = DATI["grezzi"]["giornaliero"].index.min() if not DATI["grezzi"]["giornaliero"].empty else None
     if primo_dato is not None and INIZIO < primo_dato and COPERTURA <= NECESSARIO_DAL:
         disponibili = max(0, (FINE - primo_dato).days + 1)
@@ -647,10 +693,10 @@ with area_informazioni.container():
         testo += "<br>" + tr(f"Giorni esclusi nel periodo: {len(esclusi_periodo)}",
                              f"Excluded days in this period: {len(esclusi_periodo)}") + info("orologio_indossato")
     if ULTIMO_GIORNO_DATI < pd.Timestamp(OGGI) and not SYNC_ATTIVO:
-        testo += "<br><span class='avviso'>" + tr(f"I dati più recenti sono del {data_lunga(ULTIMO_GIORNO_DATI)}: "
-                                                   "premi Aggiorna dati per scaricare quelli di oggi.",
-                                                   f"The latest data is from {data_lunga(ULTIMO_GIORNO_DATI)}: "
-                                                   "press Refresh data to download today's.") + "</span>"
+        testo += "<br><span style='color:" + TESTO + "'>" + tr(f"Ultimi dati: {data_estesa(ULTIMO_GIORNO_DATI)}. "
+                                                   "Premi Aggiorna dati per scaricare quelli di oggi.",
+                                                   f"Latest data: {data_estesa(ULTIMO_GIORNO_DATI)}. "
+                                                   "Press Refresh data to download today's.") + "</span>"
     if SYNC_ATTIVO:
         parti = (leggi_meta_veloce("progresso") or "").split("|")
         if len(parti) == 3:
@@ -834,7 +880,7 @@ FASI_SONNO = [(tr("Profondo", "Deep"), "profondo_min", "#2A5DB0"), (tr("Leggero"
 with centro:
     if UN_GIORNO:
         if valore_giorno("sonno", "totale_min") is None:
-            vuoto()
+            vuoto("sonno")
         else:
             # Una barra orizzontale divisa nelle fasi della notte
             fig = figura()
@@ -852,24 +898,34 @@ with centro:
             fig.update_xaxes(title_text=tr("ore", "hours"), tickformat=None, showspikes=False)
             mostra(fig)
     else:
+        totale = raggruppa(ritaglia(sonno, "totale_min", INIZIO, FINE), GRAN)
         punteggio = raggruppa(ritaglia(sonno, "punteggio", INIZIO, FINE), GRAN)
-        if punteggio.notna().sum() < 2:
-            vuoto()
+        con_punteggio = punteggio.notna().sum() >= 2     # alcuni orologi non danno il punteggio del sonno
+        if totale.notna().sum() < 2:
+            vuoto("sonno")
         else:
-            fig = figura(2, [0.68, 0.32])
+            fig = figura(2, [0.68, 0.32]) if con_punteggio else figura()
+            dove = dict(row=1, col=1) if con_punteggio else {}
             for nome, col, colore in FASI_SONNO:
                 ore_fase = raggruppa(ritaglia(sonno, col, INIZIO, FINE), GRAN) / 60
+                if ore_fase.fillna(0).sum() == 0:
+                    continue                             # fase non misurata da questo orologio (es. REM)
                 fig.add_trace(go.Bar(x=ore_fase.index, y=ore_fase.values, name=nome, marker_color=colore,
-                                     hovertemplate=f"%{{y:.1f}} h<extra>{nome}</extra>"), row=1, col=1)
+                                     hovertemplate=f"%{{y:.1f}} h<extra>{nome}</extra>"), **dove)
             fabb = raggruppa(ritaglia(sonno, "fabbisogno_min", INIZIO, FINE), GRAN) / 60
-            fig.add_trace(linea(tr("Fabbisogno", "Sleep need"), fabb, G_GRIGIO, "%{y:.1f} h", 1.5, "dot"), row=1, col=1)
-            fig.add_trace(linea(tr("Punteggio", "Score"), punteggio, G_VERDE, "%{y:.0f}/100", punti=True), row=2, col=1)
+            if fabb.notna().any():
+                fig.add_trace(linea(tr("Fabbisogno", "Sleep need"), fabb, G_GRIGIO, "%{y:.1f} h", 1.5, "dot"), **dove)
             fig.update_layout(barmode="stack")
-            fig.update_yaxes(title_text=tr("ore", "hours"), row=1, col=1, title_font=dict(size=11))
-            fig.update_yaxes(title_text=tr("punteggio", "score"), range=[30, 100], row=2, col=1, title_font=dict(size=11))
+            if con_punteggio:
+                fig.add_trace(linea(tr("Punteggio", "Score"), punteggio, G_VERDE, "%{y:.0f}/100", punti=True), row=2, col=1)
+                fig.update_yaxes(title_text=tr("ore", "hours"), row=1, col=1, title_font=dict(size=11))
+                fig.update_yaxes(title_text=tr("punteggio", "score"), range=[30, 100], row=2, col=1, title_font=dict(size=11))
+            else:
+                fig.update_yaxes(title_text=tr("ore", "hours"), title_font=dict(size=11))
             mostra(fig)
 with destra:
-    nota(riassunti.sonno_giorno(PERIODO) if UN_GIORNO else riassunti.sonno(PERIODO))
+    if not mai_misurato("sonno"):
+        nota(riassunti.sonno_giorno(PERIODO) if UN_GIORNO else riassunti.sonno(PERIODO))
 
 # --- 2. HRV ---
 centro, destra = riga("hrv", tr("HRV notturna", "Overnight HRV"), ["hrv", "baseline"])
@@ -878,7 +934,7 @@ with centro:
         h = INTRADAY.get("hrv") or {}
         letture = h.get("hrvReadings") or []
         if len(letture) < 2:
-            vuoto()
+            vuoto("hrv")
         else:
             serie_hrv = pd.Series([x["hrvValue"] for x in letture], index=pd.to_datetime([x["readingTimeLocal"] for x in letture]))
             fig = figura(orario=True)
@@ -892,7 +948,7 @@ with centro:
     else:
         valori = raggruppa(ritaglia(hrv, "media_notte_ms", INIZIO, FINE), GRAN)
         if valori.notna().sum() < 2:
-            vuoto()
+            vuoto("hrv")
         else:
             bassa_s = raggruppa(ritaglia(hrv, "baseline_bassa_ms", INIZIO, FINE), GRAN)
             alta_s = raggruppa(ritaglia(hrv, "baseline_alta_ms", INIZIO, FINE), GRAN)
@@ -906,7 +962,8 @@ with centro:
             fig.update_yaxes(title_text="ms", title_font=dict(size=11))
             mostra(fig)
 with destra:
-    nota(riassunti.hrv_giorno(PERIODO, INTRADAY) if UN_GIORNO else riassunti.hrv(PERIODO))
+    if not mai_misurato("hrv"):
+        nota(riassunti.hrv_giorno(PERIODO, INTRADAY) if UN_GIORNO else riassunti.hrv(PERIODO))
 
 # --- 3. Battito ---
 centro, destra = riga("battito", tr("Battito cardiaco", "Heart rate"), ["battito_riposo"])
@@ -915,7 +972,7 @@ with centro:
         fc = INTRADAY.get("battito") or {}
         punti_fc = [x for x in (fc.get("heartRateValues") or []) if x[1] is not None]
         if len(punti_fc) < 2:
-            vuoto()
+            vuoto("battito")
         else:
             scarto = scarto_orario(fc)
             serie_fc = pd.Series([x[1] for x in punti_fc], index=ora_locale([x[0] for x in punti_fc], scarto))
@@ -930,14 +987,15 @@ with centro:
     else:
         valori = raggruppa(ritaglia(gio, "battito_riposo", INIZIO, FINE), GRAN)
         if valori.notna().sum() < 2:
-            vuoto()
+            vuoto("battito")
         else:
             fig = figura()
             fig.add_trace(linea(tr("Battito a riposo", "Resting heart rate"), valori, G_ROSSO, "%{y:.0f} bpm", punti=True))
             fig.update_yaxes(title_text="bpm", title_font=dict(size=11))
             mostra(fig)
 with destra:
-    nota(riassunti.battito_giorno(PERIODO, INTRADAY) if UN_GIORNO else riassunti.battito(PERIODO))
+    if not mai_misurato("battito"):
+        nota(riassunti.battito_giorno(PERIODO, INTRADAY) if UN_GIORNO else riassunti.battito(PERIODO))
 
 # --- 4. Body Battery e stress ---
 centro, destra = riga("bb", tr("Body Battery e stress", "Body Battery and stress"), ["body_battery", "stress"])
@@ -946,7 +1004,7 @@ with centro:
         bb = INTRADAY.get("body_battery") or {}
         punti_bb = [x for x in (bb.get("bodyBatteryValuesArray") or []) if x[1] is not None]
         if len(punti_bb) < 2:
-            vuoto()
+            vuoto("bb")
         else:
             scarto = scarto_orario(bb)
             serie_bb = pd.Series([x[1] for x in punti_bb], index=ora_locale([x[0] for x in punti_bb], scarto))
@@ -961,7 +1019,7 @@ with centro:
     else:
         bb_max = raggruppa(ritaglia(gio, "bb_max", INIZIO, FINE), GRAN)
         if bb_max.notna().sum() < 2:
-            vuoto()
+            vuoto("bb")
         else:
             fig = figura()
             fig.add_trace(linea("Body Battery max", bb_max, G_VERDE, "%{y:.0f}"))
@@ -971,7 +1029,8 @@ with centro:
             fig.update_yaxes(range=[0, 100], title_text="0–100", title_font=dict(size=11))
             mostra(fig)
 with destra:
-    nota(riassunti.body_battery_stress_giorno(PERIODO, INTRADAY) if UN_GIORNO else riassunti.body_battery_stress(PERIODO))
+    if not mai_misurato("bb"):
+        nota(riassunti.body_battery_stress_giorno(PERIODO, INTRADAY) if UN_GIORNO else riassunti.body_battery_stress(PERIODO))
 
 # --- 5. Carico (nella vista di un giorno: gli ultimi 30 giorni, per avere un contesto) ---
 centro, destra = riga("carico", tr("Carico di allenamento", "Training load"), ["carico", "carico_acuto", "carico_cronico", "acwr"])
@@ -981,7 +1040,7 @@ GRAN_CARICO = "giorno" if UN_GIORNO else GRAN
 with centro:
     acwr = raggruppa(carichi["acwr"].reindex(GIORNI_CARICO), GRAN_CARICO) if not carichi.empty else pd.Series(dtype=float)
     if acwr.notna().sum() < 2:
-        vuoto()
+        vuoto("carico")
     else:
         fig = figura(2, [0.55, 0.45])
         giornaliero = raggruppa(carichi["carico"].reindex(GIORNI_CARICO), GRAN_CARICO)
@@ -1000,7 +1059,8 @@ with centro:
         st.caption(tr("Sfondo dell'ACWR: blu = in calo, verde = produttivo, giallo = attenzione, rosso = sovraccarico",
                       "ACWR background: blue = detraining, green = productive, yellow = caution, red = overload"))
 with destra:
-    nota(riassunti.carico_giorno(PERIODO) if UN_GIORNO else riassunti.carico(PERIODO))
+    if not mai_misurato("carico"):
+        nota(riassunti.carico_giorno(PERIODO) if UN_GIORNO else riassunti.carico(PERIODO))
 
 # --- 6. VO2 max (nella vista di un giorno: gli ultimi 60 giorni) ---
 centro, destra = riga("vo2", "VO2 max", ["vo2max", "eta_fitness"])
@@ -1008,7 +1068,7 @@ with centro:
     da_vo2 = FINE - pd.Timedelta(days=59) if UN_GIORNO else INIZIO
     v = forma["vo2max"].loc[da_vo2:FINE].dropna() if not forma.empty else pd.Series(dtype=float)
     if len(v) < 2:
-        vuoto()
+        vuoto("vo2")
     else:
         fig = figura()
         # Il VO2 max viene aggiornato solo nei giorni con una corsa: uniamo i punti che ci sono
@@ -1021,7 +1081,8 @@ with centro:
                          range=[centro_y - meta_escursione, centro_y + meta_escursione])
         mostra(fig)
 with destra:
-    nota(riassunti.vo2max_giorno(PERIODO) if UN_GIORNO else riassunti.vo2max(PERIODO))
+    if not mai_misurato("vo2"):
+        nota(riassunti.vo2max_giorno(PERIODO) if UN_GIORNO else riassunti.vo2max(PERIODO))
 
 # --- 7. Passi ---
 centro, destra = riga("passi", tr("Passi", "Steps"), ["passi", "minuti_intensi"])
@@ -1029,7 +1090,7 @@ with centro:
     if UN_GIORNO:
         passi_g, obiettivo_g = valore_giorno("giornaliero", "passi"), valore_giorno("giornaliero", "obiettivo_passi")
         if passi_g is None:
-            vuoto()
+            vuoto("passi")
         else:
             # Due barre orizzontali: passi fatti e obiettivo
             fig = figura()
@@ -1046,7 +1107,7 @@ with centro:
     else:
         passi_s = ritaglia(gio, "passi", INIZIO, FINE)
         if passi_s.notna().sum() < 2:
-            vuoto()
+            vuoto("passi")
         else:
             settimanale = GIORNI == 365 or GRAN == "settimana"
             valori = raggruppa(passi_s, "settimana" if settimanale else "giorno")
@@ -1058,30 +1119,39 @@ with centro:
             fig.add_trace(linea(tr("Obiettivo", "Goal"), obiettivo, G_GIALLO, "%{y:,.0f}", 1.5, "dot"))
             mostra(fig)
 with destra:
-    nota(riassunti.passi_giorno(PERIODO) if UN_GIORNO else riassunti.passi(PERIODO))
+    if not mai_misurato("passi"):
+        nota(riassunti.passi_giorno(PERIODO) if UN_GIORNO else riassunti.passi(PERIODO))
 
 # --- 8. Attività ---
 centro, destra = riga("attivita", tr("Attività", "Activities"), ["passo", "carico", "recupero", "training_effect_aerobico", "zone_fc"])
 with centro:
-    a = att[(att["data"] >= INIZIO) & (att["data"] <= FINE)].sort_values("inizio", ascending=False)
+    # Le attività con dati impossibili (es. una "corsa" in auto) non compaiono: il riassunto lo segnala
+    a = att[(att["data"] >= INIZIO) & (att["data"] <= FINE) & (att["plausibile"] == 1)].sort_values("inizio", ascending=False)
     if a.empty:
         st.markdown(f"<div class='vuoto'>{tr('Nessuna attività in questo periodo', 'No activities in this period')}</div>",
                     unsafe_allow_html=True)
     else:
         con_passo = a["tipo"].str.contains("running|walking|hiking", na=False) & (a["distanza_m"] > 0)
-        tabella = pd.DataFrame({
-            tr("Data", "Date"): a["data"].map(data_lunga),
-            tr("Tipo", "Type"): a["tipo"].map(lambda t: traduci(TIPI_ATTIVITA, t)),
-            tr("Distanza (km)", "Distance (km)"): (a["distanza_m"] / 1000).round(1),
-            tr("Durata", "Duration"): (a["durata_s"] / 60).map(ore_min),
-            tr("Passo (/km)", "Pace (/km)"): a["passo_s_km"].where(con_passo).map(passo),
-            tr("Carico", "Load"): a["carico"].round(0),
-            tr("Recupero (h)", "Recovery (h)"): (a["recupero_min"] / 60).round(0),
-            tr("TE aerobico", "Aerobic TE"): a["te_aerobico"].round(1),
-            tr("Note", "Notes"): a["plausibile"].map({0: tr("dati impossibili, escluso dai calcoli",
-                                                           "impossible data, left out of calculations"), 1: ""}),
-        })
-        st.dataframe(tabella, hide_index=True, width="stretch", height=min(320, 40 + 35 * len(tabella)))
+        # Ogni colonna ha una (i): passando sull'intestazione compare la spiegazione breve
+        colonne = [
+            (tr("Data", "Date"), a["data"].map(data_lunga), tr("Giorno dell'attività.", "Day of the activity.")),
+            (tr("Tipo", "Type"), a["tipo"].map(lambda t: traduci(TIPI_ATTIVITA, t)), tr("Che sport hai fatto.", "Which sport you did.")),
+            (tr(f"Distanza ({lingua.unita_distanza()})", f"Distance ({lingua.unita_distanza()})"),
+             a["distanza_m"].map(lambda m: round(lingua.valore_distanza(m), 1) if pd.notna(m) and m > 0 else None),
+             tr("Distanza percorsa (vuoto per palestra, yoga...).", "Distance covered (empty for gym, yoga...).")),
+            (tr("Durata", "Duration"), (a["durata_s"] / 60).map(ore_min), tr("Quanto è durata, in ore e minuti.", "How long it lasted, in hours and minutes.")),
+            (tr("Passo", "Pace"), a["passo_s_km"].where(con_passo).map(lingua.passo_testo).replace("—", None),
+             glossario.tooltip("passo")),
+            (tr("Carico", "Load"), a["carico"].round(0), glossario.tooltip("carico")),
+            (tr("Recupero (h)", "Recovery (h)"), (a["recupero_min"] / 60).round(0), glossario.tooltip("recupero")),
+            (tr("TE aerobico", "Aerobic TE"), a["te_aerobico"].round(1), glossario.tooltip("training_effect_aerobico")),
+            (tr("Battito medio", "Avg heart rate"), a["battito_medio"].round(0),
+             tr("Battiti al minuto in media durante l'attività.", "Average heartbeats per minute during the activity.")),
+        ]
+        tabella = pd.DataFrame({f"{nome} ⓘ": valori.values for nome, valori, _ in colonne})
+        configurazione = {f"{nome} ⓘ": st.column_config.Column(help=aiuto) for nome, _, aiuto in colonne}
+        st.dataframe(tabella, hide_index=True, width="stretch", height=min(320, 40 + 35 * len(tabella)),
+                     column_config=configurazione)
 with destra:
     nota(riassunti.attivita_giorno(PERIODO) if UN_GIORNO else riassunti.attivita(PERIODO))
 

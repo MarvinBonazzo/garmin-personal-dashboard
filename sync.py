@@ -234,10 +234,11 @@ def riga_giornaliero(r):
 
 
 def passo_plausibile(a):
-    """False per le 'corse' con passo impossibile (più veloce di 2:30/km o più lento di 12:00/km)."""
+    """False per le 'corse' con passo impossibile: più veloce di 2:30/km (es. registrata in auto o in bici).
+    Il limite lento è largo (20:00/km) perché c'è chi alterna corsa e camminata."""
     if "running" not in a["activityType"]["typeKey"] or not a.get("distance") or a["distance"] < 500:
         return True
-    return 150 <= a["duration"] / (a["distance"] / 1000) <= 720
+    return 150 <= a["duration"] / (a["distance"] / 1000) <= 1200
 
 
 def riga_attivita(a):
@@ -288,8 +289,13 @@ def chiedi(client, tipo, da, a):
     if tipo == "vo2max":
         r = client.get(f"/metrics-service/metrics/maxmet/daily/{da_s}/{a_s}")
         lista = r.json() if r.status_code == 200 and r.content else []
-        return "forma", [{"data": x["generic"]["calendarDate"], "vo2max": x["generic"].get("vo2MaxPreciseValue")}
-                         for x in lista if x.get("generic")]
+        # Il VO2 max di corsa ("generic") se c'è, altrimenti quello della bici (per chi va solo in bici)
+        righe = []
+        for x in lista:
+            fonte = x.get("generic") or x.get("cycling")
+            if fonte and fonte.get("calendarDate"):
+                righe.append({"data": fonte["calendarDate"], "vo2max": fonte.get("vo2MaxPreciseValue") or fonte.get("vo2MaxValue")})
+        return "forma", righe
     raise ValueError(tipo)
 
 
@@ -488,6 +494,10 @@ def main():
 
         # 2. Dati giornalieri e attività (fase base)
         if fase in ("base", "tutto"):
+            # Impostazioni dell'utente su Garmin Connect: chilometri o miglia (una sola richiesta, leggera)
+            r = client.get("/userprofile-service/userprofile/settings")
+            if r.status_code == 200 and r.content:
+                db.scrivi_meta(conn, "sistema_misura", (r.json() or {}).get("measurementSystem") or "metric")
             scrivi(tr("\nDati giornalieri:", "\nDaily data:"))
             scarica_giornalieri(client, conn, dal)
             scrivi(tr("\nAttività:", "\nActivities:"))

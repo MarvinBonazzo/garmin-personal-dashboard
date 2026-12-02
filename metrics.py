@@ -82,7 +82,11 @@ def giorni_validi(giornaliero):
     if giornaliero.empty or "ore_indossato" not in giornaliero.columns:
         return pd.Series(dtype=bool)
     senza = giornaliero["ore_giornata"] - giornaliero["ore_indossato"]
-    return (senza <= MAX_ORE_SENZA_OROLOGIO) & (giornaliero["ore_giornata"] >= ORE_GIORNATA_COMPLETA)
+    # Alcuni orologi non misurano lo stress: allora non possiamo sapere quanto è stato indossato
+    # e teniamo il giorno (meglio un dato in più che una dashboard vuota)
+    indossato = (senza <= MAX_ORE_SENZA_OROLOGIO) | senza.isna()
+    completo = giornaliero["ore_giornata"].fillna(24) >= ORE_GIORNATA_COMPLETA
+    return indossato & completo
 
 
 def notti_valide(sonno, giornaliero):
@@ -91,7 +95,7 @@ def notti_valide(sonno, giornaliero):
     if sonno.empty:
         return pd.Series(dtype=bool)
     senza = (giornaliero["ore_giornata"] - giornaliero["ore_indossato"]).reindex(sonno.index)
-    indossato = senza <= MAX_ORE_SENZA_OROLOGIO
+    indossato = (senza <= MAX_ORE_SENZA_OROLOGIO) | senza.isna()     # senza misura dello stress: teniamo la notte
     lungo = sonno["totale_min"] >= SONNO_CREDIBILE_MIN
     return (indossato | lungo).fillna(False)
 

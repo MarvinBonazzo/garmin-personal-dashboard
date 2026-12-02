@@ -55,6 +55,20 @@ def data_lunga(ts):
     return ts.strftime("%m/%d/%Y") if attuale() == "en" else ts.strftime("%d/%m/%Y")
 
 
+MESI = [("Gennaio", "January"), ("Febbraio", "February"), ("Marzo", "March"), ("Aprile", "April"), ("Maggio", "May"),
+        ("Giugno", "June"), ("Luglio", "July"), ("Agosto", "August"), ("Settembre", "September"),
+        ("Ottobre", "October"), ("Novembre", "November"), ("Dicembre", "December")]
+
+
+def data_estesa(ts, con_ora=False):
+    """'1 Dicembre 2026' (it) / 'December 1, 2026' (en); con_ora aggiunge ', 01:09'."""
+    mese = tr(*MESI[ts.month - 1])
+    testo = f"{mese} {ts.day}, {ts.year}" if attuale() == "en" else f"{ts.day} {mese} {ts.year}"
+    if con_ora:
+        testo += tr(f", ore {ts:%H:%M}", f", {ts:%H:%M}")
+    return testo
+
+
 # Traduzioni di valori che arrivano da Garmin o dal database
 TIPI_ATTIVITA = {
     "running": ("Corsa", "Running"), "strength_training": ("Forza", "Strength"), "cycling": ("Bici", "Cycling"),
@@ -77,4 +91,43 @@ def traduci(dizionario, valore):
     if valore is None or valore != valore:
         return valore
     coppia = dizionario.get(valore)
-    return tr(*coppia) if coppia else valore
+    if coppia:
+        return tr(*coppia)
+    # Valore che non conosciamo (es. un'attività rara): lo rendiamo almeno leggibile, "open_water_swimming" -> "Open water swimming"
+    return str(valore).replace("_", " ").capitalize() if isinstance(valore, str) and "_" in valore else valore
+
+
+# ----------------------------------------------------------------------
+# Unità di misura: chilometri o miglia, come impostato su Garmin Connect dall'utente
+# ----------------------------------------------------------------------
+def imposta_unita(sistema):
+    """sistema: 'metric' oppure 'statute_us' / 'statute_uk' (miglia), come lo dà Garmin."""
+    _stato.miglia = bool(sistema) and str(sistema).startswith("statute")
+
+
+def miglia():
+    return getattr(_stato, "miglia", False)
+
+
+def distanza(metri, decimali=1):
+    """'8,0 km' oppure '5,0 mi'."""
+    if metri is None or metri != metri:
+        return "—"
+    return f"{num(metri / 1609.344, decimali)} mi" if miglia() else f"{num(metri / 1000, decimali)} km"
+
+
+def unita_distanza():
+    return "mi" if miglia() else "km"
+
+
+def valore_distanza(metri):
+    """Solo il numero (per le tabelle), nell'unità scelta."""
+    return metri / 1609.344 if miglia() else metri / 1000
+
+
+def passo_testo(secondi_per_km):
+    """'6:40 /km' oppure '10:44 /mi'."""
+    if secondi_per_km is None or secondi_per_km != secondi_per_km:
+        return "—"
+    s = round(secondi_per_km * (1.609344 if miglia() else 1))
+    return f"{s // 60}:{s % 60:02d} /{unita_distanza()}"

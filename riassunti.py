@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 import metrics
-from lingua import TIPI_ATTIVITA, data_breve, data_lunga, num, tr, traduci
+from lingua import TIPI_ATTIVITA, data_breve, data_lunga, distanza, num, passo_testo, tr, traduci
 
 
 @dataclass
@@ -221,7 +221,8 @@ def sonno(p):
                             f"At weekends you sleep {durata(fine_sett - feriali)} {'more' if fine_sett > feriali else 'less'} "
                             "than on weekdays."))
     rem = media(serie(p, "sonno", "rem_min"))
-    rem_basso = rem is not None and m and 100 * rem / m < 21
+    # rem = 0 vuol dire che l'orologio non misura il REM: in quel caso non diamo consigli sul REM
+    rem_basso = bool(rem) and m and 100 * rem / m < 21
 
     # 4. Consiglio
     if manca is not None and manca > 30 and len(letto) >= 5:
@@ -255,6 +256,10 @@ def sonno_giorno(p):
     if punti is not None:
         f += tr(f", punteggio <b>{num(punti)}/100</b>", f", score <b>{num(punti)}/100</b>")
     frasi.append(f + ".")
+    frasi.append(frase_storia(p, "sonno", "punteggio", punti, "alto", {
+        "alto": ("Una delle tue notti migliori {periodo} (meglio di {quota} notti su 100).",
+                 "One of your best nights {periodo} (better than {quota} out of 100 nights)."),
+        "basso": ("Una delle tue notti peggiori {periodo}.", "One of your worst nights {periodo}.")}))
     if fabb:
         frasi.append(tr(f"Garmin ne consigliava {ore_min(fabb)}: " + ("obiettivo raggiunto." if tot >= fabb else f"mancano {durata(fabb - tot)}."),
                         f"Garmin recommended {ore_min(fabb)}: " + ("target reached." if tot >= fabb else f"{durata(fabb - tot)} short.")))
@@ -263,11 +268,14 @@ def sonno_giorno(p):
         frasi.append(tr(f"{piu_meno(tot - m7, durata)} rispetto alla tua media della settimana ({ore_min(m7)}).",
                         f"{piu_meno(tot - m7, durata)} compared with your weekly average ({ore_min(m7)})."))
     prof, rem = _valore(p, "sonno", "profondo_min"), _valore(p, "sonno", "rem_min")
-    if prof is not None and rem is not None:
+    giud = lambda v, lo, hi: tr("nella norma", "normal") if lo <= v <= hi else (tr("basso", "low") if v < lo else tr("alto", "high"))
+    if prof and rem:
         pp, pr = 100 * prof / tot, 100 * rem / tot
-        giud = lambda v, lo, hi: tr("nella norma", "normal") if lo <= v <= hi else (tr("basso", "low") if v < lo else tr("alto", "high"))
         frasi.append(tr(f"Profondo {num(pp)}% ({giud(pp, 16, 33)}), REM {num(pr)}% ({giud(pr, 21, 31)}).",
                         f"Deep {num(pp)}% ({giud(pp, 16, 33)}), REM {num(pr)}% ({giud(pr, 21, 31)})."))
+    elif prof:      # orologio che non misura il REM
+        pp = 100 * prof / tot
+        frasi.append(tr(f"Sonno profondo {num(pp)}% ({giud(pp, 16, 33)}).", f"Deep sleep {num(pp)}% ({giud(pp, 16, 33)})."))
     return pulisci(frasi)
 
 
@@ -349,6 +357,9 @@ def hrv_giorno(p, intraday):
         frasi = [giudizio("bene", tr("Nel tuo normale: recupero regolare.", "Within your normal: regular recovery."))]
     frasi.append(tr(f"HRV della notte <b>{valore} ms</b>" + (f" (normale per te {lo}–{hi} ms)" if lo else "") + ".",
                     f"Overnight HRV <b>{valore} ms</b>" + (f" (normal for you {lo}-{hi} ms)" if lo else "") + "."))
+    frasi.append(frase_storia(p, "hrv", "media_notte_ms", valore, "alto", {
+        "alto": ("Tra le HRV più alte {periodo}: il recupero è ottimo.", "Among your highest HRV values {periodo}: excellent recovery."),
+        "basso": ("Tra le HRV più basse {periodo}.", "Among your lowest HRV values {periodo}.")}))
     m7 = _media7(p, "hrv", "media_notte_ms")
     if m7 is not None and abs(valore - m7) >= 3:
         frasi.append(tr(f"{piu_meno(valore - m7, lambda x: num(x) + ' ms')} rispetto alla media della settimana.",
@@ -408,6 +419,10 @@ def battito_giorno(p, intraday):
         frasi = [giudizio("bene", tr("Battito a riposo normale.", "Normal resting heart rate."))]
     frasi.append(tr(f"A riposo <b>{riposo} bpm</b>" + (f" (tua media settimanale {num(m7)})" if m7 else "") + ".",
                     f"Resting <b>{riposo} bpm</b>" + (f" (your weekly average {num(m7)})" if m7 else "") + "."))
+    frasi.append(frase_storia(p, "giornaliero", "battito_riposo", riposo, "basso", {
+        "alto": ("Tra i battiti a riposo più bassi {periodo}: cuore molto riposato.",
+                 "Among your lowest resting heart rates {periodo}: very rested heart."),
+        "basso": ("Tra i battiti a riposo più alti {periodo}.", "Among your highest resting heart rates {periodo}.")}))
     punti = [x for x in (fc.get("heartRateValues") or []) if x[1] is not None]
     if punti:
         massimo = max(punti, key=lambda x: x[1])
@@ -481,6 +496,9 @@ def body_battery_stress_giorno(p, intraday):
     else:
         frasi = [giudizio("medio", tr("Ricarica discreta.", "Fair recharge."))]
     frasi.append(tr(f"Body Battery da <b>{num(bb_max)}</b> a {num(bb_min)}.", f"Body Battery from <b>{num(bb_max)}</b> to {num(bb_min)}."))
+    frasi.append(frase_storia(p, "giornaliero", "bb_max", bb_max, "alto", {
+        "alto": ("Una delle ricariche migliori {periodo}.", "One of your best recharges {periodo}."),
+        "basso": ("Una delle ricariche più scarse {periodo}.", "One of your weakest recharges {periodo}.")}))
     eventi = ((intraday or {}).get("body_battery") or {}).get("bodyBatteryActivityEvent") or []
     if eventi:
         nomi = {"SLEEP": ("sonno", "sleep"), "ACTIVITY": ("attività", "activity"), "NAP": ("sonnellino", "nap"),
@@ -675,6 +693,10 @@ def passi_giorno(p):
         frasi = [giudizio("medio", tr("Quasi all'obiettivo.", "Close to the goal."))]
     frasi.append(tr(f"<b>{num(passi_g)}</b> passi" + (f" su {num(obiettivo)}" if obiettivo else "") + ".",
                     f"<b>{num(passi_g)}</b> steps" + (f" out of {num(obiettivo)}" if obiettivo else "") + "."))
+    if _giorno(p) != _oggi(p):      # il giorno in corso non è ancora finito: il confronto non sarebbe giusto
+        frasi.append(frase_storia(p, "giornaliero", "passi", passi_g, "alto", {
+            "alto": ("Uno dei tuoi giorni più attivi {periodo}.", "One of your most active days {periodo}."),
+            "basso": ("Uno dei tuoi giorni meno attivi {periodo}.", "One of your least active days {periodo}.")}))
     m7 = _media7(p, "giornaliero", "passi")
     if m7 is not None and abs(passi_g - m7) >= 1000:
         frasi.append(tr(f"{piu_meno(passi_g - m7, num)} rispetto alla tua media della settimana.",
@@ -691,8 +713,41 @@ def passi_giorno(p):
 # ATTIVITÀ
 # ======================================================================
 def _passo(c):
-    r = c["durata_s"].sum() / (c["distanza_m"].sum() / 1000)
-    return f"{int(r // 60)}:{int(r % 60):02d} /km"
+    """Passo medio di un gruppo di attività, in /km o /mi secondo le impostazioni Garmin dell'utente."""
+    return passo_testo(c["durata_s"].sum() / (c["distanza_m"].sum() / 1000))
+
+
+# Gruppi di sport, per riassumere anche chi va in bici, nuota o cammina (non solo chi corre)
+def _gruppo(df, parole):
+    return df[df["tipo"].str.contains(parole, na=False) & (df["distanza_m"].fillna(0) > 0)]
+
+
+def _altri_sport(valide):
+    """Una riga per bici, nuoto e camminata/escursioni, se nel periodo ce ne sono."""
+    frasi = []
+    bici = _gruppo(valide, "cycling|ride|biking")
+    if len(bici):
+        velocita = bici["distanza_m"].sum() / bici["durata_s"].sum() * 3.6     # km/h
+        velocita_txt = f"{num(velocita / 1.609344, 1)} mph" if distanza(1).endswith("mi") else f"{num(velocita, 1)} km/h"
+        frasi.append(tr(f"Bici: <b>{distanza(bici['distanza_m'].sum())}</b> in {len(bici)} uscite, velocità media {velocita_txt}.",
+                        f"Cycling: <b>{distanza(bici['distanza_m'].sum())}</b> in {len(bici)} rides, average speed {velocita_txt}."))
+    nuoto = _gruppo(valide, "swimming")
+    if len(nuoto):
+        passo_100 = nuoto["durata_s"].sum() / (nuoto["distanza_m"].sum() / 100)
+        frasi.append(tr(f"Nuoto: <b>{num(nuoto['distanza_m'].sum())} m</b> in {len(nuoto)} sessioni, "
+                        f"in media {int(passo_100 // 60)}:{int(passo_100 % 60):02d} ogni 100 m.",
+                        f"Swimming: <b>{num(nuoto['distanza_m'].sum())} m</b> in {len(nuoto)} sessions, "
+                        f"on average {int(passo_100 // 60)}:{int(passo_100 % 60):02d} per 100 m."))
+    cammino = _gruppo(valide, "walking|hiking")
+    if len(cammino):
+        frasi.append(tr(f"Camminate ed escursioni: <b>{distanza(cammino['distanza_m'].sum())}</b> in {len(cammino)} uscite.",
+                        f"Walks and hikes: <b>{distanza(cammino['distanza_m'].sum())}</b> in {len(cammino)} outings."))
+    forza = valide[valide["tipo"].str.contains("strength|training|yoga|pilates|hiit", na=False)
+                   & ~valide["tipo"].str.contains("running|cycling", na=False)]
+    if len(forza):
+        frasi.append(tr(f"Palestra, yoga e simili: {len(forza)} sessioni, {num(forza['durata_s'].sum() / 3600, 1)} ore.",
+                        f"Gym, yoga and similar: {len(forza)} sessions, {num(forza['durata_s'].sum() / 3600, 1)} hours."))
+    return frasi
 
 
 def attivita(p):
@@ -720,10 +775,10 @@ def attivita(p):
                  + ", ".join(f"{t} {n}" for t, n in per_tipo.items()) + ".")
     corse = valide[valide["tipo"].str.contains("running", na=False) & (valide["distanza_m"] > 0)]
     if len(corse):
-        frasi.append(tr(f"Corsa: <b>{num(corse['distanza_m'].sum() / 1000, 1)} km</b>, passo medio {_passo(corse)}, "
-                        f"la più lunga {num(corse['distanza_m'].max() / 1000, 1)} km.",
-                        f"Running: <b>{num(corse['distanza_m'].sum() / 1000, 1)} km</b>, average pace {_passo(corse)}, "
-                        f"longest {num(corse['distanza_m'].max() / 1000, 1)} km."))
+        frasi.append(tr(f"Corsa: <b>{distanza(corse['distanza_m'].sum())}</b> in {len(corse)} uscite, passo medio {_passo(corse)}, "
+                        f"la più lunga {distanza(corse['distanza_m'].max())}.",
+                        f"Running: <b>{distanza(corse['distanza_m'].sum())}</b> in {len(corse)} runs, average pace {_passo(corse)}, "
+                        f"longest {distanza(corse['distanza_m'].max())}."))
         prima = a[(a["data"] >= p.prec_inizio) & (a["data"] <= p.prec_fine) & (a["plausibile"] == 1)
                   & a["tipo"].str.contains("running", na=False) & (a["distanza_m"] > 0)]
         if len(prima) and len(corse) >= 2:
@@ -741,6 +796,7 @@ def attivita(p):
                                 "Consiglio: rallenta le uscite tranquille, di solito si consiglia circa l'80%.",
                                 f"Only {num(facili)}% of your running is easy (zone 1-2). "
                                 "Tip: slow down your easy runs, about 80% is usually recommended."))
+    frasi += _altri_sport(valide)
     escluse = tutte[tutte["plausibile"] == 0]
     if len(escluse):
         frasi.append(tr(f"<span class='nota-piccola'>{len(escluse)} attività con dati impossibili non contate.</span>",
@@ -757,8 +813,8 @@ def attivita_giorno(p):
     frasi = [giudizio("info", tr(f"{len(del_giorno)} attività in questo giorno.", f"{len(del_giorno)} activities on this day."))]
     for _, x in del_giorno.sort_values("inizio").iterrows():
         f = f"<b>{traduci(TIPI_ATTIVITA, x['tipo'])}</b>: {ore_min(x['durata_s'] / 60)}"
-        if x["distanza_m"] and x["distanza_m"] > 0:
-            f += f", {num(x['distanza_m'] / 1000, 1)} km"
+        if pd.notna(x["distanza_m"]) and x["distanza_m"] > 0:
+            f += f", {num(x['distanza_m'])} m" if "swimming" in str(x["tipo"]) else f", {distanza(x['distanza_m'])}"
         if pd.notna(x["battito_medio"]):
             f += tr(f", battito medio {num(x['battito_medio'])}", f", average heart rate {num(x['battito_medio'])}")
         if pd.notna(x["recupero_min"]):
@@ -789,6 +845,44 @@ def _media7(p, tabella, colonna):
     if df.empty or colonna not in df.columns:
         return None
     return media(df[colonna].reindex(pd.date_range(g - pd.Timedelta(days=7), g - pd.Timedelta(days=1))))
+
+
+def _posizione(p, tabella, colonna, valore, meglio="alto"):
+    """Dove si colloca il valore del giorno rispetto alla tua storia (ultimi 3 mesi, o meno se i dati sono meno).
+    Restituisce ('alto' o 'basso', percentuale di giorni battuti, giorni considerati) solo se il valore è
+    tra i migliori (>= 85%) o i peggiori (<= 15%); altrimenti None."""
+    if valore is None:
+        return None
+    df = p.dati[tabella]
+    g = _giorno(p)
+    if df.empty or colonna not in df.columns:
+        return None
+    storia = pd.to_numeric(df[colonna], errors="coerce").loc[g - pd.Timedelta(days=90):g - pd.Timedelta(days=1)].dropna()
+    if len(storia) < 20:
+        return None
+    giorni = (g - storia.index.min()).days
+    battuti = (storia < valore).mean() if meglio == "alto" else (storia > valore).mean()
+    if battuti >= 0.85:
+        return "alto", battuti, giorni
+    if battuti <= 0.15:
+        return "basso", battuti, giorni
+    return None
+
+
+def _periodo_storia(giorni):
+    return tr("degli ultimi 3 mesi", "of the last 3 months") if giorni >= 80 else tr(f"degli ultimi {giorni} giorni", f"of the last {giorni} days")
+
+
+def frase_storia(p, tabella, colonna, valore, meglio, testi):
+    """testi = {'alto': (it, en), 'basso': (it, en)} con {periodo} e {quota} da riempire."""
+    pos = _posizione(p, tabella, colonna, valore, meglio)
+    if not pos:
+        return None
+    lato, battuti, giorni = pos
+    it, en = testi[lato]
+    quota = num(100 * (battuti if lato == "alto" else 1 - battuti))
+    lingua_periodo = _periodo_storia(giorni)
+    return tr(it.format(periodo=lingua_periodo, quota=quota), en.format(periodo=lingua_periodo, quota=quota))
 
 
 def _nota_giornata(p):
